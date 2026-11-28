@@ -1094,13 +1094,11 @@ const WsoftUi = (() => {
     m.message = S.message;
     m.tiles = [];
     const tile = (id, caption, value, look) => { if (m.tiles.length < 7) m.tiles.push({ id, caption, value, look }); };
-    tile('approval', 'APPROVAL', S.approval ? 'ON' : 'OFF', S.approval ? LOOK_ON : LOOK_BTN);
     tile('auto', 'AUTO SAVE', S.save.auto ? 'ON' : 'OFF', S.save.auto ? LOOK_ON : LOOK_BTN);
     if (S.source === 'RS485' || S.source === 'LOADCELL') {
       tile('tare', 'TARE', S.tare ? fmtW(S.tare, S.decimals) + ' ' + S.unit : 'OFF', S.tare ? LOOK_ON : LOOK_BTN);
       if (S.presetTare) tile('preset', 'PRESET TARE', fmtW(S.presetTare, S.decimals) + ' ' + S.unit, LOOK_BTN);
     }
-    if (S.source === 'LOADCELL') tile('zero', 'ZERO', 'SET TO 0', LOOK_BTN);
     if (m.packer_on) {
       const act = m.strip.find((e) => e.active);
       tile('packer', 'PACKER', act ? act.name : 'NONE', act ? LOOK_ON : LOOK_BTN);
