@@ -546,20 +546,18 @@ void test_model_menu_tiles() {
   TEST_ASSERT_EQUAL(WSOFT_UI_PAGE_MENU, model.page);
   TEST_ASSERT_EQUAL_STRING("MENU", model.title);
   TEST_ASSERT_EQUAL_STRING("AUTO SAVE ON", model.message);
-  // An RS232 board: Approval, Auto save, Product, Screen, Wi-Fi.
-  TEST_ASSERT_EQUAL(5, model.tile_count);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_APPROVAL, model.tiles[0].id);
-  TEST_ASSERT_EQUAL_STRING("OFF", model.tiles[0].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_BTN, model.tiles[0].look);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_AUTO, model.tiles[1].id);
-  TEST_ASSERT_EQUAL_STRING("ON", model.tiles[1].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_ON, model.tiles[1].look);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_PRODUCT, model.tiles[2].id);
-  TEST_ASSERT_EQUAL_STRING("NONE ON THE HUB", model.tiles[2].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_THEME, model.tiles[3].id);
-  TEST_ASSERT_EQUAL_STRING("DARK", model.tiles[3].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_WIFI, model.tiles[4].id);
-  TEST_ASSERT_EQUAL_STRING("192.168.0.142", model.tiles[4].value);
+  // An RS232 board: Auto save, Product, Screen, Wi-Fi. No APPROVAL tile (Rhyno, 28 Nov 2026).
+  TEST_ASSERT_EQUAL(4, model.tile_count);
+  for (int i = 0; i < model.tile_count; i++) TEST_ASSERT_NOT_EQUAL(WSOFT_UI_TILE_APPROVAL, model.tiles[i].id);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_AUTO, model.tiles[0].id);
+  TEST_ASSERT_EQUAL_STRING("ON", model.tiles[0].value);
+  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_ON, model.tiles[0].look);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_PRODUCT, model.tiles[1].id);
+  TEST_ASSERT_EQUAL_STRING("NONE ON THE HUB", model.tiles[1].value);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_THEME, model.tiles[2].id);
+  TEST_ASSERT_EQUAL_STRING("DARK", model.tiles[2].value);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_WIFI, model.tiles[3].id);
+  TEST_ASSERT_EQUAL_STRING("192.168.0.142", model.tiles[3].value);
   // An RS485 board with a preset tare gets TARE and PRESET TARE too.
   in.rs485 = true;
   in.approval_on = true;
@@ -572,36 +570,28 @@ void test_model_menu_tiles() {
   in.dark = false;
   in.wifi_up = false;
   wsoft_ui_model(in, &model);
-  TEST_ASSERT_EQUAL(7, model.tile_count);
-  TEST_ASSERT_EQUAL_STRING("ON", model.tiles[0].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_TARE, model.tiles[2].id);
-  TEST_ASSERT_EQUAL_STRING("2.500 kg", model.tiles[2].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_ON, model.tiles[2].look);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_PRESET, model.tiles[3].id);
-  TEST_ASSERT_EQUAL_STRING("2.5 kg", model.tiles[3].value);
-  TEST_ASSERT_EQUAL_STRING("MAIZE", model.tiles[4].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_ON, model.tiles[4].look);
-  TEST_ASSERT_EQUAL_STRING("LIGHT", model.tiles[5].value);
-  TEST_ASSERT_EQUAL_STRING("OFF", model.tiles[6].value);
+  TEST_ASSERT_EQUAL(6, model.tile_count);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_AUTO, model.tiles[0].id);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_TARE, model.tiles[1].id);
+  TEST_ASSERT_EQUAL_STRING("2.500 kg", model.tiles[1].value);
+  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_ON, model.tiles[1].look);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_PRESET, model.tiles[2].id);
+  TEST_ASSERT_EQUAL_STRING("2.5 kg", model.tiles[2].value);
+  TEST_ASSERT_EQUAL_STRING("MAIZE", model.tiles[3].value);
+  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_ON, model.tiles[3].look);
+  TEST_ASSERT_EQUAL_STRING("LIGHT", model.tiles[4].value);
+  TEST_ASSERT_EQUAL_STRING("OFF", model.tiles[5].value);
   TEST_ASSERT_FALSE(model.dark);
-  // A load cell board gets ZERO after the tare tiles. The menu holds 7: with a preset tare
-  // too, WI-FI gives way (the Wi-Fi bars at the top open the same page).
+  // A load cell board has ZERO on the weigh screen itself, not in the menu (Rhyno, 28 Nov 2026).
   in.zero = true;
   wsoft_ui_model(in, &model);
-  TEST_ASSERT_EQUAL(7, model.tile_count);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_PRESET, model.tiles[3].id);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_ZERO, model.tiles[4].id);
-  TEST_ASSERT_EQUAL_STRING("ZERO", model.tiles[4].caption);
-  TEST_ASSERT_EQUAL_STRING("SET TO 0", model.tiles[4].value);
-  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_BTN, model.tiles[4].look);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_PRODUCT, model.tiles[5].id);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_THEME, model.tiles[6].id);
-  // Without a preset tare everything fits, WI-FI last.
+  TEST_ASSERT_EQUAL(6, model.tile_count);
+  for (int i = 0; i < model.tile_count; i++) TEST_ASSERT_NOT_EQUAL(WSOFT_UI_TILE_ZERO, model.tiles[i].id);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_WIFI, model.tiles[5].id);
   in.preset_on = false;
   wsoft_ui_model(in, &model);
-  TEST_ASSERT_EQUAL(7, model.tile_count);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_ZERO, model.tiles[3].id);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_WIFI, model.tiles[6].id);
+  TEST_ASSERT_EQUAL(5, model.tile_count);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_WIFI, model.tiles[4].id);
   // On the live page ZERO takes the place of GROSS, and says what the last tap did.
   in.page = WSOFT_UI_PAGE_LIVE;
   in.tared = false;
@@ -628,7 +618,7 @@ void test_model_menu_tiles() {
   // No ZERO on a board that reads a scale (RS485, RS232): that scale keeps its own zero.
   in.zero = false;
   wsoft_ui_model(in, &model);
-  TEST_ASSERT_EQUAL(6, model.tile_count);
+  TEST_ASSERT_EQUAL(5, model.tile_count);
   for (int i = 0; i < model.tile_count; i++) TEST_ASSERT_NOT_EQUAL(WSOFT_UI_TILE_ZERO, model.tiles[i].id);
 }
 
@@ -658,7 +648,7 @@ void test_the_model_as_json_for_the_browser_copy() {
   TEST_ASSERT_NOT_NULL(strstr(json, "\"link\":\"CELL\""));
   TEST_ASSERT_NOT_NULL(strstr(json, "\"zero_btn\":true,\"zero_line\":\"TAP: SET TO 0\""));
   TEST_ASSERT_NOT_NULL(strstr(json, "\"pointer\":"));
-  TEST_ASSERT_NOT_NULL(strstr(json, "\"tiles\":[{\"caption\":\"APPROVAL\",\"value\":\"OFF\",\"look\":0},"));
+  TEST_ASSERT_NOT_NULL(strstr(json, "\"tiles\":[{\"caption\":\"AUTO SAVE\","));
   TEST_ASSERT_NOT_NULL(strstr(json, "],\"pin_count\":0,\"address\":"));
   // A quote or a backslash in a word (a product name from the Hub) cannot break the object.
   strcpy(model.product, "5\" PIPE \\ A");
@@ -816,11 +806,11 @@ void test_the_style_of_the_live_page() {
   in.page = WSOFT_UI_PAGE_MENU;
   in.style = WSOFT_UI_STYLE_COLOUR;
   wsoft_ui_model(in, &b);
-  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_THEME, b.tiles[3].id);
-  TEST_ASSERT_EQUAL_STRING("MINI EDGE", b.tiles[3].value);
+  TEST_ASSERT_EQUAL(WSOFT_UI_TILE_THEME, b.tiles[2].id);
+  TEST_ASSERT_EQUAL_STRING("MINI EDGE", b.tiles[2].value);
   in.style = WSOFT_UI_STYLE_DIAL;
   wsoft_ui_model(in, &b);
-  TEST_ASSERT_EQUAL_STRING("DIAL", b.tiles[3].value);
+  TEST_ASSERT_EQUAL_STRING("DIAL", b.tiles[2].value);
   in.page = WSOFT_UI_PAGE_LIVE;
   // Another style paints every live row again.
   for (int style = WSOFT_UI_STYLE_COLOUR; style < WSOFT_UI_STYLE_COUNT; style++) {

@@ -249,7 +249,7 @@ static void tile(WsoftUiModel *m, uint8_t id, const char *caption, const char *v
 
 // Each menu button shows what it is set to now; green means on.
 static void menu(const WsoftUiInput &in, WsoftUiModel *m) {
-  tile(m, WSOFT_UI_TILE_APPROVAL, "APPROVAL", in.approval_on ? "ON" : "OFF", in.approval_on);
+  // No APPROVAL tile (Rhyno, 28 Nov 2026: not needed on the board; set it on the web page).
   tile(m, WSOFT_UI_TILE_AUTO, "AUTO SAVE", in.auto_save ? "ON" : "OFF", in.auto_save);
   if (in.rs485) {
     char value[16], text[26] = "OFF";
@@ -260,8 +260,7 @@ static void menu(const WsoftUiInput &in, WsoftUiModel *m) {
     tile(m, WSOFT_UI_TILE_TARE, "TARE", text, in.tare_on);
     if (in.preset_on) tile(m, WSOFT_UI_TILE_PRESET, "PRESET TARE", in.preset_text, false);
   }
-  // A board that weighs itself (load cell) sets its own zero: with the scale empty, one tap.
-  if (in.zero) tile(m, WSOFT_UI_TILE_ZERO, "ZERO", "SET TO 0", false);
+  // No ZERO tile: the ZERO button sits on the weigh screen itself (Rhyno, 28 Nov 2026).
   if (in.packer_on) {
     const char *active_name = "NONE";
     bool active_on = false;
@@ -283,8 +282,8 @@ static void menu(const WsoftUiInput &in, WsoftUiModel *m) {
   }
   tile(m, WSOFT_UI_TILE_THEME, "SCREEN",
        in.style == WSOFT_UI_STYLE_COLOUR ? "MINI EDGE" : in.style == WSOFT_UI_STYLE_DIAL ? "DIAL" : in.dark ? "DARK" : "LIGHT", false);
-  // The menu holds 7 tiles. When ZERO and PRESET TARE are both there, WI-FI gives way: a tap
-  // on the Wi-Fi bars at the top of the screen opens the same page.
+  // The menu holds 7 tiles; WI-FI is last. A tap on the Wi-Fi bars at the top of the screen
+  // opens the same page.
   tile(m, WSOFT_UI_TILE_WIFI, "WI-FI", in.wifi_up ? in.ip : "OFF", false);
 }
 
