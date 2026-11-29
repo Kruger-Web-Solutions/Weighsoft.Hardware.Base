@@ -25,6 +25,9 @@ static bool password_set = false;
 static bool restart_service = false;  // the password changed: the service must start again
 static volatile bool listening = false;
 static volatile bool busy = false;
+// Progress lines of the upload coming in (screen task only).
+static unsigned int progress_next_kb = 0;
+static uint32_t progress_last_ms = 0;
 
 // Audit lines the web task asked for; the screen task writes them (it owns the Approval log).
 static const int EVENT_SLOTS = 4;
@@ -199,7 +202,20 @@ static void start_service() {
       return;
     }
     busy = true;
+    progress_next_kb = 0;
+    progress_last_ms = 0;
     WSOFT_LOG.println("WIFI-UPDATE start");
+  });
+  // Where an upload stalls (29 Nov 2026: S3 board 2 stopped after a few KB, "Receive Failed"):
+  // every piece of the first 32 KB, then every 256 KB, with the time since the previous line.
+  service->onProgress([](unsigned int done, unsigned int total) {
+    unsigned int kb = done / 1024;
+    if (kb < progress_next_kb) return;
+    uint32_t now = millis();
+    WSOFT_LOG.printf("WIFI-UPDATE %u/%u bytes (+%lu ms)\n", done, total,
+                     (unsigned long)(progress_last_ms == 0 ? 0 : now - progress_last_ms));
+    progress_last_ms = now;
+    progress_next_kb = kb < 32 ? 0 : kb + 256;
   });
   service->onEnd([]() {
     // The new software is in place and starts at the restart that follows.
