@@ -1154,6 +1154,13 @@ static void hub_task(void *) {
 #endif
   for (;;) {
 #ifdef WSOFT_ON_BASE
+    // A Wi-Fi update runs inside wifi_update_poll() on the screen task and blocks it until the
+    // upload ends, so hub_ota_poll() cannot refresh ota_busy while one is coming in. Read the
+    // switch's own flag here, or this task keeps talking to the Hub mid-upload and the board stops
+    // reading the upload ("Receive Failed", WIFI-UPDATE error 3; board 2, 29 Nov 2026).
+    ota_busy = wifi_update_busy();
+#endif
+#ifdef WSOFT_ON_BASE
     // Always resolve any queued UI auth (online if connected, or immediate OFFLINE transition if link dropped).
     process_packer_auth();
 #endif
