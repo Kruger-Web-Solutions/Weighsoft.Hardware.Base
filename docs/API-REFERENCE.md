@@ -818,6 +818,107 @@ Update weight forwarder configuration.
 - Skips forwarding if WiFi disconnected
 - Errors are logged to `last_error` field and forwarding continues
 
+### W-Soft: pack sizes from the Hub (Hub ADR 0012)
+
+The other W-Soft board routes are listed on the board's Information tab and described in
+`docs/WSOFT-WAVESHARE43.md`, `docs/WSOFT-CYD28.md` and `docs/READER-WRITER-SETUP.md`; their JSON is
+mirrored in `interface/src/project/wsoft/types.ts`. This section covers the pack sizes a Hub sets for
+one scale: up to 8 Hub products with their own limits, an auto switch, a steady time and who packs
+there. The board picks the size whose limits hold each steady load, saves it by itself and counts it.
+Off on every scale until an admin switches it on at the Hub. Every W-Soft board.
+
+#### GET /rest/wsoftPacking
+
+The pack sizes the Hub set for this scale, what the board does with them, and the packs it counted per
+size since it started. Read-only: the sizes are set on the Hub's page for the scale. The Live tab's
+Pack sizes card shows this.
+
+**Security**: IS_AUTHENTICATED
+
+**Response** (200 OK):
+
+```json
+{
+  "active": true,
+  "auto": true,
+  "steady_s": 3,
+  "sizes": [
+    { "code": "BAG1KG", "name": "1 kg bag", "target_g": 1000, "low_g": 980, "high_g": 1050, "count": 120 },
+    { "code": "BAG3KG", "name": "3 kg bag", "target_g": 3000, "low_g": 2970, "high_g": 3100, "count": 40 },
+    { "code": "BAG5KG", "name": "5 kg bag", "target_g": 5000, "low_g": 4950, "high_g": 5150, "count": 7 }
+  ],
+  "packer": { "code": "P001", "name": "Thandi" },
+  "current": "BAG1KG",
+  "last_ok_s": 12,
+  "hub_has_packing": true
+}
+```
+
+**Field Descriptions**:
+
+- `active`: auto pack mode now: `auto` is on and the board holds at least one size
+- `auto`: the Hub's switch ("Count pack sizes automatically")
+- `steady_s`: seconds (1 to 9) the weight must stand still before the board saves it by itself
+- `sizes`: at most 8, in the Hub's order, limits in whole grams (`1 <= low_g <= target_g <= high_g <= 99999999`);
+  no two ranges share a gram. `count` = packs this board saved in that size since it started (RAM only;
+  the Hub's reports keep every pack)
+- `packer`: who packs here, set on the Hub; `null` = nobody
+- `current`: code of the size the board picked for the weight now; `null` when none
+- `last_ok_s`: seconds since the last good fetch from the Hub; `null` when none since the board started
+- `hub_has_packing`: `false` after the Hub answered 401, 403 or 404 (a Hub without pack sizes); the board
+  asks again after 10 minutes
+
+**Behavior**:
+
+- In auto pack mode each reading takes the first size whose `low_g`..`high_g` holds the net weight (limits
+  included, the same exact maths as a Hi-Lo check). With none, it takes the size with the nearest target
+  (a tie goes to the earlier size), which is then LOW or HIGH: the light shows orange or red and nothing saves.
+- The light, the relays, the screen and the save all use that one pick.
+- A steady weight inside a size saves by itself after `steady_s`, also with the Auto save switch off. All other
+  save rules stay: the scale must show 0 between bags, so one bag counts once.
+- While it is on it wins over the picked Hi-Lo product and over the board's own Pack-Size Auto-Save (Settings).
+  With it off, both work as before.
+
+#### Hub pull: POST /api/v1/ingest/packing (contract P1)
+
+How the board fetches its pack sizes. The board asks; the Hub never connects to the board.
+
+- **When**: once the Hub is online after a start, then 60 s after a good answer, 15 s after a failure, and
+  10 minutes after a 401, 403 or 404. A Hub without this route answers through its login wall, so that is
+  how the board learns the Hub has no pack sizes; it logs `HUB packing not on this Hub (status=N), retry in 10 min`
+  once per back-off.
+- **Request**: signed like every board request (prefix `scale-models-hub-v1`, headers `X-ScaleModels-Key-Id`,
+  `X-ScaleModels-Timestamp`, `X-ScaleModels-Nonce`, `X-ScaleModels-Signature`), `Content-Type: application/json`,
+  body exactly `{}`. The Hub refuses any other body (400 `INVALID_PACKING_REQUEST`).
+- **Answer** (200): signed under `scale-models-hub-packing-v1` with the Hub's timestamp and the request's key id
+  and nonce, `Content-Type: application/json`, keys in this order (one line on the wire):
+
+```json
+{"auto":true,"steady_s":3,
+ "sizes":[{"code":"BAG1KG","name":"1 kg bag","target_g":1000,"low_g":980,"high_g":1050}],
+ "packer":{"code":"P001","name":"Thandi"}}
+```
+
+  With nothing set for the scale: `{"auto":false,"steady_s":3,"sizes":[],"packer":null}`. The Hub re-checks the
+  sizes at every pull: a size whose product or limits were deleted, or whose range now overlaps an earlier
+  size, is left out; `packer` is `null` when nobody is set or the packer can no longer be sent (inactive, a floor
+  manager, deleted).
+- **Checks on the board**: the signature first, then a strict parse: exactly these four keys; `auto` true or false;
+  `steady_s` a whole number 1 to 9; at most 8 sizes, each with the Hi-Lo product rules plus `1 <= low_g` and
+  `high_g <= 99999999`; no code twice; no two ranges that share a gram; `packer` `null` or exactly `code`
+  (`[A-Za-z0-9_.-]{1,32}`) and `name` (a long name is cut, never refused). Anything else and the whole answer is
+  refused; the board keeps what it had.
+- **Kept**: in NVS namespace `packing` (keys `ver` and `cfg`), written only when it changed, so the sizes keep
+  working while the Hub is away.
+- **On the weighing**: no new keys. The size rides in the existing `hi_lo` block (`product_code` = the size's code,
+  with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
+  The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, a packer signed in on the
+  board's screen wins; otherwise the Hub's packer is used.
+- **Golden vector**: `test/test_wsoft_packing/hub-packing-v1-fixtures.json`, byte-identical with the Hub's
+  `server/test/fixtures/hub-packing-v1-fixtures.json`. Never regenerate it.
+- **Old and new**: an old board never sends this request, and its other exchanges with the Hub did not change. A
+  new board on an old Hub gets 401, 403 or 404 and asks again after 10 minutes.
+
 ## WebSocket Endpoints
 
 **Base Path**: `/ws/`

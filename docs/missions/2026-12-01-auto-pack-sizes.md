@@ -1,0 +1,145 @@
+# Plan: Auto pack sizes on W-Soft scales (Hub ADR 0012)
+
+Date: 1 Dec 2026 (SAST). Author: Claude (build team, branch `claude/project-thread-mmxu2d` in both repos).
+Status: IN-FLIGHT. Jurien said "ok build it" (1 Dec 2026) on the plan in project file
+`plans/2026-12-01-auto-pack-sizes/plan.md`. Nothing flashed.
+
+The ask: a scale with a W-Soft ESP but no screen cannot pick a product. The Hub sets each scale's pack
+sizes (for example 1 kg, 3 kg and 5 kg, each with its own limits). When a steady weight lands inside
+one size's range, the scale counts it as that size, for the packer working there. Every W-Soft board.
+W-Soft and the Hub only, not Edge.
+
+## Rules read before planning
+
+| Rule source | What it means here |
+|---|---|
+| Base `AGENTS.md` rules 1 to 5 | Build on the code we have (Hi-Lo pull, packers, the saver), no parallel system. Never invent a protocol: the new pull is written down in Hub ADR 0012 and frozen in a shared test vector. No secrets (public repo): the vector holds a fixture secret only; gitleaks before any push. Task branch, PR back. No new Python. |
+| Base `.cursor/rules/software-versioning.mdc` | A new endpoint or page is a MINOR bump. Not bumped in this job (see Open points). |
+| Hub `CLAUDE.md` rules 2, 4, 6 and 10 | Weighings are an immutable mirror: the size and the packer come only from what the board stamps. The signing contract is byte-exact: a new response prefix and a golden vector, the codec untouched. Session routes need `X-Requested-With: hub`. Intel packet and ADR first (Hub commit `43287ef`). |
+| Hub ADR 0008 (board Hi-Lo) | Every board reads Hub answers strictly: an unknown key refuses the whole answer. So no key is added to the Hi-Lo, packers or commands answers; pack sizes travel on a new pull only. |
+| Hub ADR 0011 (packers and bags) | Bag tracking keeps its stops (no packer, no bags left). The Hub's packer is used only when no packer signed in on the board's screen. |
+| Project rules (Rhyno) | Off by default. Old board + new Hub and new board + old Hub keep working. Flashing only with Rhyno's go. Real SHAs only. |
+
+## Code we already have
+
+| Where | What | Use it? |
+|---|---|---|
+| Hub `server/src/hilo/*` (ADR 0008) | Products with their own limits (the `NONE` container) and a signed board pull | YES: a pack size is such a product, and the new pull copies the Hi-Lo pull. |
+| Base `lib/wsoft_core/src/wsoft_hilo.*`, `lib/wsoft_esp/src/hilo.cpp` | Strict answer parser, exact LOW / PASS / HIGH, the `hi_lo` stamp, the list kept in NVS | YES: the product rules, the exact check and the stamp. |
+| Base `lib/wsoft_core/src/wsoft_pack_set.*` (PR #84) | Board-only Pack-Size Auto-Save: up to 8 targets, one shared tolerance, no product stamped | KEPT as it is, for a scale with no Hub. Auto pack mode wins over it while it is on. |
+| Base `lib/wsoft_core/src/wsoft_weighing.*`, `lib/wsoft_esp/src/weighings.cpp` | The saver: steady, 0 between loads, auto save after 3 s, the queue | YES: the steady time becomes a value the Hub sets (3 s stays the default). |
+| Base `lib/wsoft_core/src/wsoft_packers.*`, `lib/wsoft_esp/src/packers.cpp` (ADR 0011) | Packer on the screen, bag counts, the "no packer" and "no bags" holds | YES: the Hub's packer fills in when no packer is active on the screen. |
+| Base `lib/wsoft_esp/src/hub.cpp` | Signed pulls with back-off | YES: one more pull, next to Hi-Lo. |
+
+## The contract (P1)
+
+- `POST /api/v1/ingest/packing`, signed like every board request, body exactly `{}`.
+- The answer is signed under `scale-models-hub-packing-v1`, keys in this order:
+  `{"auto":…,"steady_s":…,"sizes":[{"code","name","target_g","low_g","high_g"}, …],"packer":{"code","name"}|null}`.
+- Golden vector: Hub `server/test/fixtures/hub-packing-v1-fixtures.json` = Base
+  `test/test_wsoft_packing/hub-packing-v1-fixtures.json` (byte-identical, never regenerated).
+- The weighing keeps its shape: the size rides in `hi_lo` (`tolerance.source` `"hub-packing-v1"`), the
+  packer in `packer_id` / `packer_name`. Hub ingest does not change.
+- Full detail: `docs/API-REFERENCE.md`, section "W-Soft: pack sizes from the Hub".
+
+## What gets built
+
+Hub (`Weighsoft.Indicator.Hub`):
+
+1. Schema, ungated (version stays 12): table `device_pack_size` (0 to 8 ordered sizes per scale) and
+   `device` columns `pack_auto`, `pack_steady_s`, `pack_set_at`, `pack_set_by`, `pack_packer_id`,
+   `pack_pulled_at`.
+2. `server/src/packing/*`: `PUT /api/v1/devices/{id}/packing` (managers and owners; refuses a size
+   without limits, two ranges that share a gram, and a packer a board cannot take) and the signed pull,
+   which checks the sizes again at every pull.
+3. A `packing` block in device detail and a "Pack sizes" card on the scale's page; packs per size per
+   packer in the packers report (`bySize`, CSV `by_size`); ingest log kind `packing`.
+
+Board (`Weighsoft.Hardware.Base`):
+
+4. `lib/wsoft_core/src/wsoft_packing.*` (plain C++11, host-tested): the strict answer parser and the pick
+   (the first size whose range holds the net weight; else the nearest target, which is LOW or HIGH).
+5. Core changes: the saver's wait becomes a value (1 to 9 s, default 3 s); the `hi_lo` stamp can say
+   `"hub-packing-v1"`; the packer hold can use the Hub's packer.
+6. `lib/wsoft_esp/src/packing.*` and `hub.cpp`: the pull (60 s; 15 s after a failure; 10 minutes after
+   401, 403 or 404), kept in NVS `packing`, packs counted per size since the start.
+7. `wsoft_screen.cpp`, `weighings.cpp`, `packers.cpp`: one pick per reading feeds the saver, the stamp, the
+   relays and the light, the screen and the Control Room. In auto pack mode a steady weight inside a size
+   saves by itself after the steady time.
+8. Web page: `GET /rest/wsoftPacking` and a read-only Pack sizes card on the Live tab; one help line under
+   the board's own Pack-Size Auto-Save box; the endpoint on the Information tab.
+9. Docs: `CHANGELOG.md`, `docs/API-REFERENCE.md`, this file.
+
+## Safety (best practice)
+
+- Off on every scale until an admin switches it on at the Hub. With it off, saves, Auto save, the light and
+  the Pack-Size Auto-Save work exactly as before.
+- No key is added to any existing exchange, so old boards and old Hubs keep working. A Hub without the
+  route is asked again after 10 minutes, not every 15 s.
+- The board checks the signature, then reads the answer strictly. A bad answer changes nothing; the last
+  good one stays in use, also after a restart.
+- Two sizes may not share a gram: refused at the Hub when the sizes are set, left out at every pull if
+  the limits were changed in Setup later, and refused again by the board. One weight belongs to one size
+  at most.
+- One bag counts once: the scale must show 0 between loads (the rule we already have).
+- Only a weight inside a size saves. Outside every size the light shows orange or red and nothing is sent.
+- The 1 kg trap: a 3 kg bag passes through 1 kg while it fills. A pause there for the whole steady time
+  counts a 1 kg bag. The steady time is the guard; a longer one is the remedy (owner question 2).
+- Bag tracking keeps its stops: no packer or no bags left means no save. A board with no screen shows that
+  only on its light (owner question 5).
+- Every other save rule stays (steady, alarm, clock, a full queue, blanking, Writer mode). Approval is not
+  changed by this job (owner question 6).
+- The yellow board is short of memory: the new lists go on the heap once, no new large statics, and the hub
+  task's 8 KB stack is kept in mind.
+
+## Branch and gate
+
+- Base: `claude/project-thread-mmxu2d` off `master` @ `26dd26c`. Hub: `claude/project-thread-mmxu2d` off
+  `main` @ `9a97758`, with the intel packet and ADR 0012 committed first (`43287ef`). The lead commits.
+- Base gate by hand (no kit scripts here): host tests `run.sh all` and again with
+  `-fsanitize=address,undefined` (25 suites, 347 tests before this job), each new test seen red first;
+  `cd interface && CI=true npm test -- --watchAll=false && CI=true npm run build` (56 tests before);
+  CI job `wsoft_cyd28` compiles the ESP glue (PlatformIO cannot be reached from the build container);
+  gitleaks before any push; a diff review.
+- Hub gate: `cd server && npm test && npm run typecheck && npm run build`;
+  `cd web && npm test && npm run lint && npm run build`; then `.claude/scripts/weighsoft-pr-gate.sh`
+  `verify`, `intel`, `review` before the PR.
+- Flash = Rhyno's go only.
+
+## Not in this job
+
+- A flash and bench run on a real headless board, then the yellow board and the Waveshare: needs
+  Rhyno's go.
+- A bigger tower light on the relays (owner question 5).
+- Pack sizes per packer instead of per scale (owner question 1).
+- Recording a bag that fits no size as a "miss" (owner question 3).
+- Packer sign-in by phone (plan option B) or with a card reader or button (option C: needs pins from
+  the owner, never guessed).
+- A firmware version bump.
+
+## Open points
+
+The owner questions from the plan (section 9), with what this build does until Jurien answers
+(ADR 0012, Status: the plan's recommended answers):
+
+1. Who sets the sizes: per scale or per packer? **Built: per scale.**
+2. How do packers fill: bit by bit on the scale (the 1 kg trap), or fill first and then put the bag on?
+   **Built: the steady time (1 to 9 s, 3 s to start) is the only guard.**
+3. A bag that fits no size: ignore it, or record it as a "miss"? **Built: not recorded.** Nothing saves;
+   the light shows orange or red.
+4. Who is packing: start with option A, one packer per scale? **Built: option A**, set on the Hub's page
+   for the scale.
+5. Is the small light on the board easy enough to see, or do sites need a tower light on the relays?
+   **Built: the light and relays we have follow the pick.** No tower light.
+6. Is this for trade (Approval ON), or only for packing counts? **Open.** Approval rules are unchanged and
+   auto pack mode has not been tried with Approval ON.
+
+Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), like the features since
+0.7.0. Decide the bump at release.
+
+## Ledger (1 Dec 2026, SAST)
+
+- Jurien: "ok build it" on the plan. Hub ADR 0012 accepted; intel packet and ADR committed (Hub `43287ef`).
+- To fill in when the job ends: test counts before and after in both repos, each new test seen red first,
+  CI `wsoft_cyd28` flash and RAM bytes against `master`, and what is still not done (at least the bench
+  flash).
