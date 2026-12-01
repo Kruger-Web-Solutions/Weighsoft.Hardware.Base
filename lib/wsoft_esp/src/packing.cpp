@@ -1,0 +1,209 @@
+#include "wsoft_log.h"
+#include "packing.h"
+
+#include <memory>
+#include <new>
+
+#include "packers.h"
+
+#include <Preferences.h>
+#include <freertos/semphr.h>
+#include <string.h>
+
+static const uint32_t PULL_MS = 60000;
+static const uint32_t RETRY_MS = 15000;
+// A Hub without this route answers 401 (its session catch-all), 403 or 404. Asking every 15 s
+// would fill the log and use the Hub's shared ingest budget: ask again much later, like the
+// Control room push after a 404 (WSOFT_SCREEN_OLD_HUB_MS).
+static const uint32_t OLD_HUB_MS = 600000;
+static const uint32_t STORED_VERSION = 1;
+
+// Shared between tasks: read and written under the lock.
+static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+
+// The live state, on the heap (static DRAM is full on the yellow board): made once by
+// packing_alloc() from packing_begin() in setup, never freed. See packers.cpp for why not a
+// global or function-local static.
+struct PackingLive {
+  WsoftPackingConfig cfg;                   // the last good answer; cleared = nothing set (off)
+  uint32_t counts[WSOFT_PACKING_MAX] = {};  // packs saved per size since boot, as cfg.sizes
+  bool has_pick = false;                    // the last packing_pick() chose a size
+  WsoftHiloProduct pick;                    // that size
+};
+static PackingLive *live_p = nullptr;
+
+static uint32_t next_pull_ms = 0;  // 0: due at boot
+static uint32_t last_ok_ms = 0;
+static bool has_ok = false;
+static bool hub_has_packing = true;
+
+// Flash writes take turns (only the Hub task writes today).
+static SemaphoreHandle_t flash_mutex = nullptr;
+// The last write failed: said once, until a write works again. Hub task only.
+static bool flash_failed = false;
+
+void packing_alloc() {
+  if (live_p == nullptr) live_p = new PackingLive();
+}
+
+// cfg is the Hub task's own copy (what it just handed over): the flash write is slow and never
+// holds the spinlock.
+static void save(const WsoftPackingConfig &cfg) {
+  if (flash_mutex == nullptr) return;
+  xSemaphoreTake(flash_mutex, portMAX_DELAY);
+  Preferences store;
+  bool ok = store.begin("packing", false);
+  if (ok) {
+    ok = store.putUInt("ver", STORED_VERSION) > 0 && store.putBytes("cfg", &cfg, sizeof cfg) == sizeof cfg;
+    store.end();
+  }
+  xSemaphoreGive(flash_mutex);
+  // The new pack sizes are used from RAM either way; a restart before a good write goes back to
+  // the copy in flash.
+  if (!ok && !flash_failed) WSOFT_LOG.println("PACKING flash write failed: the new pack sizes are used from RAM");
+  flash_failed = !ok;
+}
+
+void packing_begin() {
+  packing_alloc();  // setup, heap whole, before the Hub task starts (hub_begin comes after)
+  flash_mutex = xSemaphoreCreateMutex();
+  std::unique_ptr<WsoftPackingConfig> stored_p(new WsoftPackingConfig());  // boot-only, freed on return
+  WsoftPackingConfig &stored = *stored_p;
+  Preferences store;
+  // Read-only: false on a board that never had pack sizes (nothing stored, so nothing is set).
+  if (store.begin("packing", true)) {
+    bool ok = store.getUInt("ver", 0) == STORED_VERSION && store.getBytesLength("cfg") == sizeof stored &&
+              store.getBytes("cfg", &stored, sizeof stored) == sizeof stored;
+    store.end();
+    // Raw bytes from flash are used only while they still follow the parse rules (count <= 8,
+    // sizes, limits, no overlap, the packer): wsoft_packing_valid. Anything else: nothing set.
+    if (!ok || stored.count > WSOFT_PACKING_MAX || !wsoft_packing_valid(stored)) wsoft_packing_clear(&stored);
+  }
+  portENTER_CRITICAL(&lock);
+  live_p->cfg = stored;
+  portEXIT_CRITICAL(&lock);
+  // The packer the Hub set, for the bag rules and the stamp (packers.cpp), until the first pull.
+  packers_set_assigned(stored.has_packer ? stored.packer_code : "");
+  WSOFT_LOG.printf("PACKING auto=%s sizes=%u steady=%us packer=%s\n", stored.auto_on ? "on" : "off",
+                   (unsigned)stored.count, (unsigned)stored.steady_s, stored.has_packer ? stored.packer_code : "none");
+}
+
+bool packing_pull_due() {
+  portENTER_CRITICAL(&lock);
+  bool due = (int32_t)(millis() - next_pull_ms) >= 0;
+  portEXIT_CRITICAL(&lock);
+  return due;
+}
+
+bool packing_request(char *out, size_t size) {
+  return wsoft_packing_request(out, size);
+}
+
+void packing_take(const WsoftPackingConfig &fresh) {
+  if (live_p == nullptr) return;
+  portENTER_CRITICAL(&lock);
+  bool changed = !wsoft_packing_same(live_p->cfg, fresh);
+  if (changed) {
+    // A size that stays (same code) keeps its count; a new one starts at 0.
+    uint32_t counts[WSOFT_PACKING_MAX] = {};
+    size_t old_n = live_p->cfg.count <= WSOFT_PACKING_MAX ? live_p->cfg.count : WSOFT_PACKING_MAX;
+    size_t new_n = fresh.count <= WSOFT_PACKING_MAX ? fresh.count : WSOFT_PACKING_MAX;
+    for (size_t i = 0; i < new_n; i++) {
+      for (size_t j = 0; j < old_n; j++) {
+        if (strcmp(fresh.sizes[i].code, live_p->cfg.sizes[j].code) == 0) {
+          counts[i] = live_p->counts[j];
+          break;
+        }
+      }
+    }
+    live_p->cfg = fresh;
+    memcpy(live_p->counts, counts, sizeof counts);
+    live_p->has_pick = false;  // the next reading picks from the new list
+  }
+  next_pull_ms = millis() + PULL_MS;
+  last_ok_ms = millis();
+  has_ok = true;
+  hub_has_packing = true;
+  portEXIT_CRITICAL(&lock);
+  packers_set_assigned(fresh.has_packer ? fresh.packer_code : "");
+  if (!changed) return;
+  // Flash is written only when something changed (a pull a minute must not wear it out).
+  save(fresh);
+  WSOFT_LOG.printf("PACKING from the Hub: auto=%s sizes=%u steady=%us packer=%s\n", fresh.auto_on ? "on" : "off",
+                   (unsigned)fresh.count, (unsigned)fresh.steady_s, fresh.has_packer ? fresh.packer_code : "none");
+}
+
+void packing_failed(int status) {
+  bool old_hub = status == 401 || status == 403 || status == 404;
+  portENTER_CRITICAL(&lock);
+  next_pull_ms = millis() + (old_hub ? OLD_HUB_MS : RETRY_MS);
+  if (old_hub) hub_has_packing = false;
+  portEXIT_CRITICAL(&lock);
+  // Once per wait; the pack sizes the board already holds stay in use.
+  if (old_hub) WSOFT_LOG.printf("HUB packing not on this Hub (status=%d), retry in 10 min\n", status);
+}
+
+bool packing_pick(int32_t net, int decimals, int unit, WsoftHiloProduct *product_out, uint32_t *steady_ms_out) {
+  if (live_p == nullptr) return false;
+  size_t index = 0;
+  portENTER_CRITICAL(&lock);
+  bool picked = wsoft_packing_pick(live_p->cfg, net, decimals, unit, &index, nullptr);
+  if (picked) {
+    live_p->pick = live_p->cfg.sizes[index];
+    if (product_out != nullptr) *product_out = live_p->pick;
+    if (steady_ms_out != nullptr) *steady_ms_out = wsoft_packing_steady_ms(live_p->cfg);
+  }
+  live_p->has_pick = picked;
+  portEXIT_CRITICAL(&lock);
+  return picked;
+}
+
+bool packing_current(WsoftHiloProduct *out) {
+  if (live_p == nullptr || out == nullptr) return false;
+  portENTER_CRITICAL(&lock);
+  bool on = live_p->has_pick;
+  if (on) *out = live_p->pick;
+  portEXIT_CRITICAL(&lock);
+  return on;
+}
+
+bool packing_assigned_packer(char *code, size_t code_size, char *name, size_t name_size) {
+  if (code != nullptr && code_size > 0) code[0] = 0;
+  if (name != nullptr && name_size > 0) name[0] = 0;
+  if (live_p == nullptr) return false;
+  portENTER_CRITICAL(&lock);
+  bool set = live_p->cfg.has_packer;
+  if (set) {
+    if (code != nullptr && code_size > 0) strlcpy(code, live_p->cfg.packer_code, code_size);
+    if (name != nullptr && name_size > 0) strlcpy(name, live_p->cfg.packer_name, name_size);
+  }
+  portEXIT_CRITICAL(&lock);
+  return set;
+}
+
+void packing_on_saved(const char *code) {
+  if (live_p == nullptr || code == nullptr || code[0] == 0) return;
+  portENTER_CRITICAL(&lock);
+  size_t n = live_p->cfg.count <= WSOFT_PACKING_MAX ? live_p->cfg.count : WSOFT_PACKING_MAX;
+  for (size_t i = 0; i < n; i++) {
+    if (strcmp(live_p->cfg.sizes[i].code, code) == 0) {
+      live_p->counts[i]++;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&lock);
+}
+
+void packing_info(PackingInfo *out) {
+  if (out == nullptr || live_p == nullptr) return;
+  portENTER_CRITICAL(&lock);
+  out->cfg = live_p->cfg;
+  memcpy(out->counts, live_p->counts, sizeof out->counts);
+  out->active = wsoft_packing_active(live_p->cfg);
+  out->has_current = live_p->has_pick;
+  strlcpy(out->current, live_p->has_pick ? live_p->pick.code : "", sizeof out->current);
+  out->has_ok = has_ok;
+  out->last_ok_s = has_ok ? (millis() - last_ok_ms) / 1000 : 0;
+  out->hub_has_packing = hub_has_packing;
+  portEXIT_CRITICAL(&lock);
+}

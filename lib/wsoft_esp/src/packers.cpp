@@ -59,6 +59,8 @@ struct MgrCandidate {
 static uint32_t next_pull_ms = 0;
 static uint32_t next_events_ms = 0;
 static uint32_t last_ok_ms = 0;
+// The packer the Hub set for this scale (Hub ADR 0012), "" = nobody. Under the lock.
+static char assigned[WSOFT_PACKER_CODE_MAX + 1] = "";
 
 static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails) {
   if (flash_mutex == nullptr) return;
@@ -178,9 +180,19 @@ bool packers_required() {
   return req;
 }
 
+void packers_set_assigned(const char *code) {
+  char next[WSOFT_PACKER_CODE_MAX + 1] = "";
+  if (code != nullptr) strlcpy(next, code, sizeof next);
+  portENTER_CRITICAL(&lock);
+  bool changed = strcmp(assigned, next) != 0;
+  if (changed) strlcpy(assigned, next, sizeof assigned);
+  portEXIT_CRITICAL(&lock);
+  if (changed) WSOFT_LOG.printf("PACKERS packer set by the Hub for this scale: %s\n", next[0] ? next : "nobody");
+}
+
 WsoftSaveResult packers_save_hold() {
   portENTER_CRITICAL(&lock);
-  WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip);
+  WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip, assigned);
   portEXIT_CRITICAL(&lock);
   return hold;
 }
@@ -189,8 +201,11 @@ bool packers_active_meta(char *code, size_t code_size, char *name, size_t name_s
                          size_t batch_size) {
   portENTER_CRITICAL(&lock);
   bool ok = false;
-  if (roster.require_packer_bags && strip.active()[0] != 0) {
-    const WsoftPackerEntry *p = wsoft_packer_find(roster, strip.active());
+  // The strip's active packer, else the one the Hub set for this scale: the same choice as the
+  // save guard above (wsoft_packer_effective_code; with nobody set, the strip's as before).
+  const char *active = wsoft_packer_effective_code(strip, assigned);
+  if (roster.require_packer_bags && active[0] != 0) {
+    const WsoftPackerEntry *p = wsoft_packer_find(roster, active);
     if (p != nullptr) {
       if (code && code_size > 0) strlcpy(code, p->code, code_size);
       if (name && name_size > 0) strlcpy(name, p->name, name_size);

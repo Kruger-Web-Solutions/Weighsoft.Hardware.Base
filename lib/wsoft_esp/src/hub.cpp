@@ -9,6 +9,7 @@
 #include "loadcell.h"
 #include "hub_web.h"
 #include "packers.h"
+#include "packing.h"
 #include "switches.h"
 #include "weighings.h"
 #include "wifi_update.h"
@@ -16,6 +17,7 @@
 #include <wsoft_hub_commands.h>
 #include <wsoft_hub_screen.h>
 #include <wsoft_packers.h>
+#include <wsoft_packing.h>
 #include <wsoft_ui_model.h>
 #endif
 #ifndef WSOFT_ON_BASE
@@ -539,8 +541,11 @@ static void keep_result(uint64_t id, WsoftSwitchError error) {
 
 // Posts a signed body and keeps the answer only when the Hub signed it under its own prefix
 // with this request's key id and nonce (contract B2 / C1). False for anything else; what is
-// logged names the pull (what).
-static bool pull_signed(const char *path, const char *request, const char *prefix, const char *what, String *reply) {
+// logged names the pull (what). status_out (may be null): the HTTP status (<= 0: no answer), so
+// a caller can tell a Hub without the route (401, 403, 404) from a failed pull.
+static bool pull_signed(const char *path, const char *request, const char *prefix, const char *what, String *reply,
+                        int *status_out = nullptr) {
+  if (status_out != nullptr) *status_out = 0;
   HubConfigSnapshot cfg;
   snap_config(&cfg);
   String body = request;
@@ -567,6 +572,7 @@ static bool pull_signed(const char *path, const char *request, const char *prefi
   http.addHeader("X-ScaleModels-Signature", sign_with(cfg, timestamp, nonce, body));
   int status = http.POST(body);
   record_hub_answer(status);
+  if (status_out != nullptr) *status_out = status;
   *reply = status > 0 ? http.getString() : "";
   String answer_key = http.header("X-ScaleModels-Key-Id");
   String answer_time = http.header("X-ScaleModels-Timestamp");
@@ -659,6 +665,37 @@ static void pull_hilo() {
     return;
   }
   hilo_take(list);
+}
+
+// ---------- Pack sizes per scale from the Hub (Hardware.Base, Hub ADR 0012, contract P1) ----------
+// About once a minute the board posts {} to POST /api/v1/ingest/packing. The Hub answers with this
+// scale's pack sizes, auto switch, steady time and packer, signed under scale-models-hub-packing-v1.
+// An answer that does not check out changes nothing; packing.cpp keeps the last good one in flash.
+// A Hub without the route answers 401 (its session catch-all), 403 or 404: asked again in 10 min.
+static void pull_packing() {
+  char request[WSOFT_PACKING_REQUEST_MAX];
+  if (!packing_request(request, sizeof request)) {
+    packing_failed(0);
+    return;
+  }
+  String reply;
+  int status = 0;
+  if (!pull_signed("/api/v1/ingest/packing", request, WSOFT_HUB_PACKING_PREFIX, "packing", &reply, &status)) {
+    packing_failed(status);
+    return;
+  }
+  // Heap, for this pull only (see pull_hilo). No memory: treated like a failed pull.
+  std::unique_ptr<WsoftPackingConfig> cfg_p(new (std::nothrow) WsoftPackingConfig());
+  if (!cfg_p) {
+    packing_failed(0);
+    return;
+  }
+  if (!wsoft_packing_parse(reply.c_str(), reply.length(), cfg_p.get())) {
+    WSOFT_LOG.println("HUB packing bad body");
+    packing_failed(status);
+    return;
+  }
+  packing_take(*cfg_p);
 }
 
 // ---------- Packers & bag ledger sync (Hardware.Base, Hub ADR 0011, Sprint 2) ----------
@@ -1224,6 +1261,7 @@ static void hub_task(void *) {
       next_command_pull = millis() + COMMANDS_MS;
     }
     if (state == HUB_ONLINE && !ota_busy && !pairing_changed && hilo_pull_due()) pull_hilo();
+    if (state == HUB_ONLINE && !ota_busy && !pairing_changed && packing_pull_due()) pull_packing();
     if (state == HUB_ONLINE && !ota_busy && !pairing_changed && !has_pending_sign_out() && packers_pull_due()) pull_packers();
     if (state == HUB_ONLINE && !ota_busy && !pairing_changed && packers_bag_events_due()) push_bag_events();
     // The screen for the Hub's Control room: at most every 3 s while it changes, else every 30 s.

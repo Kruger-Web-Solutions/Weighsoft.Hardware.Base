@@ -21,12 +21,18 @@ void packers_begin();
 // True when the Hub has switched require_packer_bags ON for this board (false by default).
 bool packers_required();
 
+// The packer the Hub set for this scale (Hub ADR 0012, "Who packs here"; "" or null = nobody),
+// from packing.cpp. While bag tracking is on and nobody is active on the strip, it is the active
+// packer for the save guard, the stamp and the bag count below (a strip packer always wins).
+// Nobody set: everything here works exactly as before.
+void packers_set_assigned(const char *code);
+
 // Save guard for weighings_update(): returns WSOFT_SAVE_NONE whenever !packers_required()
 // or the active packer has remaining > 0; otherwise WSOFT_SAVE_NEED_PACKER / WSOFT_SAVE_NO_BAGS.
 WsoftSaveResult packers_save_hold();
 
 // Copies the active packer's code, name, and open batch_id when packers_required() and an
-// active packer is selected on the strip.
+// active packer is selected on the strip (else the Hub-assigned packer, when it is in the roster).
 bool packers_active_meta(char *code, size_t code_size, char *name, size_t name_size, char *batch_id,
                          size_t batch_size);
 

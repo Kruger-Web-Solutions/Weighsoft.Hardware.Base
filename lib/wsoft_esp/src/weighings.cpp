@@ -2,6 +2,7 @@
 #include "weighings.h"
 #include "approval.h"
 #include "packers.h"
+#include "packing.h"
 #include "scale.h"
 
 #include <LittleFS.h>
@@ -103,7 +104,10 @@ struct StoredWeighing {
   char code[WSOFT_HILO_CODE_MAX + 1];
   char overridden;
   char alarm_override;
-  char spare[5];
+  // 1 = saved in auto pack mode (Hub ADR 0012: tolerance.source "hub-packing-v1"). It was
+  // spare[0], always 0, so the size and every offset stay and an older record reads "not packing".
+  uint8_t packing;
+  uint8_t spare[4];
   char packer_code[WSOFT_PACKER_CODE_MAX + 1];
   char packer_name[WSOFT_PACKER_NAME_MAX + 1];
   char bag_batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1];
@@ -127,6 +131,8 @@ static WsoftHiloStamp stamp_of(const StoredWeighing &s) {
   h.state = (WsoftHiloState)s.hilo_state;
   h.auto_saved = s.hilo_auto == 1;
   h.overridden = s.overridden == 1;
+  // A weighing resent after a restart keeps its source (packing.h), so its JSON is the same.
+  h.packing = s.packing == 1;
   return h;
 }
 
@@ -288,6 +294,7 @@ static void store_saved(const TradeWeight &w, bool for_trade, int32_t tare_value
     s.high_g = hilo.high_g;
     strlcpy(s.code, hilo.code, sizeof s.code);
     s.overridden = hilo.overridden ? 1 : 0;
+    s.packing = hilo.packing ? 1 : 0;
   }
   if (packer_code) strlcpy(s.packer_code, packer_code, sizeof s.packer_code);
   if (packer_name) strlcpy(s.packer_name, packer_name, sizeof s.packer_name);
@@ -304,12 +311,16 @@ static void store_saved(const TradeWeight &w, bool for_trade, int32_t tare_value
 
 WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t value, int decimals, int unit,
                                  bool for_trade, int32_t tare_value, WsoftSaveResult hold,
-                                 const WsoftHiloProduct *product) {
+                                 const WsoftHiloProduct *product, bool packing, uint32_t steady_ms) {
   apply_delivered();
+  // Auto pack mode (Hub ADR 0012) only with the size it picked: with no product the state would be
+  // NONE, and auto save would keep any settled load.
+  bool pack = packing && product != nullptr;
 
   portENTER_CRITICAL(&lock);
   bool full = queue.full();
-  bool automatic = auto_save;
+  // Auto pack mode saves by itself, as if Auto save were on (the switch itself is not changed).
+  bool automatic = auto_save || pack;
   uint32_t requests = save_requests;
   bool tapped = requests != save_answered;
   portEXIT_CRITICAL(&lock);
@@ -327,6 +338,7 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
   // Hi-Lo is judged on the net weight (gross - tare), in the reading's own decimals and unit.
   // Outside the limits auto save waits and a tap needs a second tap (WSOFT_SAVE_OUT_OF_LIMITS).
   // When no Hi-Lo product is selected and Pack-Size Auto-Save is enabled, match against pack_set.
+  // Auto pack mode always hands its size in as the product, so it wins over pack_set.
   WsoftHiloState state = WSOFT_HILO_NONE;
   if (product != nullptr && linked) {
     state = wsoft_hilo_check(*product, value - tare_value, decimals, unit);
@@ -340,6 +352,9 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     }
   }
   TradeWeight saved;
+  // Auto pack mode: the weight must stand still for the Hub's steady time. Otherwise the board's
+  // own wait (WSOFT_AUTO_SAVE_MS), exactly as before.
+  saver.set_auto_save_ms(pack ? steady_ms : WSOFT_AUTO_SAVE_MS);
   WsoftSaveResult result = saver.update(r, automatic, tapped, full, &saved, hold, state);
   WsoftHiloStamp hilo;
   if (result == WSOFT_SAVE_SAVED && product != nullptr) {
@@ -351,17 +366,25 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     hilo.low_g = product->low_g;
     hilo.high_g = product->high_g;
     hilo.auto_saved = !tapped;
+    hilo.packing = pack;  // tolerance.source "hub-packing-v1" instead of "hub-hilo-v1"
   }
   if (result == WSOFT_SAVE_SAVED) {
     char packer_code[WSOFT_PACKER_CODE_MAX + 1] = "";
     char packer_name[WSOFT_PACKER_NAME_MAX + 1] = "";
     char bag_batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
     if (packers_required()) {
+      // The strip's active packer, else the one the Hub set for this scale (packers.cpp).
       packers_active_meta(packer_code, sizeof packer_code, packer_name, sizeof packer_name, bag_batch_id,
                           sizeof bag_batch_id);
       packers_on_saved(packer_code, &hilo);
+    } else {
+      // No bag tracking: the packer the Hub set for this scale (Hub ADR 0012), code and name, no
+      // batch. Nobody set: no packer, as before.
+      packing_assigned_packer(packer_code, sizeof packer_code, packer_name, sizeof packer_name);
     }
     store_saved(saved, for_trade, tare_value, hilo, gate.overridden, packer_code, packer_name, bag_batch_id);
+    // Packs per size since the board started, for its web page.
+    if (pack && hilo.on) packing_on_saved(hilo.code);
   }
 
   portENTER_CRITICAL(&lock);
@@ -381,10 +404,11 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     format_weight(saved.value, saved.decimals, weight, sizeof weight);
     char tare_text[16];
     format_weight(tare_value, saved.decimals, tare_text, sizeof tare_text);
-    WSOFT_LOG.printf("WEIGH saved seq=%lu weight=%s %s tare=%s %s for_trade=%d hilo=%s %s%s\n", (unsigned long)saved.seq,
-                   weight, weight_unit_text(saved.unit), tare_text, tapped ? "tap" : "auto", for_trade ? 1 : 0,
+    WSOFT_LOG.printf("WEIGH saved seq=%lu weight=%s %s tare=%s %s for_trade=%d hilo=%s %s%s%s\n",
+                   (unsigned long)saved.seq, weight, weight_unit_text(saved.unit), tare_text, tapped ? "tap" : "auto",
+                   for_trade ? 1 : 0,
                    hilo.on ? hilo.code : "-", hilo.on ? wsoft_hilo_state_wire(hilo.state) : "",
-                   hilo.overridden ? " OVERRIDE" : "");
+                   hilo.overridden ? " OVERRIDE" : "", hilo.packing ? " PACK" : "");
     if (gate.overridden) WSOFT_LOG.printf("WEIGH seq=%lu saved THROUGH A JUNCTION BOX ALARM (alarm test switch on)\n",
                                           (unsigned long)saved.seq);
   } else if (tapped) {
