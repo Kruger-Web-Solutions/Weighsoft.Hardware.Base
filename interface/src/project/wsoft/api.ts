@@ -3,8 +3,8 @@ import { AxiosPromise } from 'axios';
 import { AXIOS, WEB_SOCKET_ROOT } from '../../api/endpoints';
 
 import {
-  WSoftDjbReply, WSoftDjbRequest, WSoftHub, WSoftLoadcell, WSoftLoadcellRequest, WSoftHubAction, WSoftPinReply, WSoftPinRequest,
-  WSoftProductAction, WSoftProducts, WSoftRelayBoard, WSoftRelayStatus, WSoftScaleSetup, WSoftScaleSetupRequest,
+  WSoftDjbReply, WSoftDjbRequest, WSoftHub, WSoftLoadcell, WSoftLoadcellRequest, WSoftHubAction, WSoftPacking, WSoftPinReply,
+  WSoftPinRequest, WSoftProductAction, WSoftProducts, WSoftRelayBoard, WSoftRelayStatus, WSoftScaleSetup, WSoftScaleSetupRequest,
   WSoftSave, WSoftSettings, WSoftStatus, WSoftSwitches, WSoftSwitchRequest,
   WSoftWifiUpdate, WSoftWifiUpdateRequest
 } from './types';
@@ -78,6 +78,9 @@ export const readWSoftProducts = (): AxiosPromise<WSoftProducts> => AXIOS.get('/
 /** Admin only. Add, edit or delete a board product, or pick the product in use. 400/409 with a code when it cannot. */
 export const updateWSoftProducts = (action: WSoftProductAction): AxiosPromise<WSoftProducts> =>
   AXIOS.post('/wsoftProducts', action);
+
+/** Logged-in users. The pack sizes the Hub set for this scale, the packs counted per size and the last fetch. Read-only. */
+export const readWSoftPacking = (): AxiosPromise<WSoftPacking> => AXIOS.get('/wsoftPacking');
 
 /** Admin only. The load cell on an HX711 board: raw count, weight and calibration. */
 export const readWSoftLoadcell = (): AxiosPromise<WSoftLoadcell> => AXIOS.get('/wsoftLoadcell');
