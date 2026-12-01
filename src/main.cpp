@@ -170,6 +170,9 @@ RelayBoardService* relayBoardService;
 // The source and the role read at boot; the loop restarts the board when either changes.
 WSoftSource wsoftBootSource = WSOFT_SOURCE_RS485;
 bool wsoftBootWriter = false;
+// The HX711 pins read at boot (W-Soft > Settings); a new pair restarts the board too.
+int wsoftBootLoadcellDt = -1;
+int wsoftBootLoadcellSck = -1;
 
 // RS232 mode: hands the Serial reader's extracted weight to the W-Soft screen task.
 static bool wsoftReadSerialLine(char* weight, size_t size, uint32_t* receivedMs, int* unit) {
@@ -371,6 +374,7 @@ void setup() {
       );
   wsoftSettingsService->begin();
   wsoftBootSource = wsoftSettingsService->source();
+  wsoftSettingsService->loadcellPins(&wsoftBootLoadcellDt, &wsoftBootLoadcellSck);
   // One port: the board weighs (Weigh, the default) or follows a weigh board over Wi-Fi and
   // sends its weight out of the port (Writer). The Hub link is the board's either way.
   wsoftBootWriter = uartModeService->isWriter();
@@ -636,13 +640,19 @@ void loop() {
   }
 #endif
   // RS485, RS232 and the Writer share Serial1, so a new source or role starts cleanly after a restart.
+  // New HX711 pins too, but only while the load cell is the source (the pins are idle otherwise).
   {
     static unsigned long sourceChangedMs = 0;
+    int nowDt = wsoftBootLoadcellDt, nowSck = wsoftBootLoadcellSck;
+    if (wsoftSettingsService && wsoftBootSource == WSOFT_SOURCE_LOADCELL) {
+      wsoftSettingsService->loadcellPins(&nowDt, &nowSck);
+    }
     if ((wsoftSettingsService && wsoftSettingsService->source() != wsoftBootSource) ||
-        uartModeService->isWriter() != wsoftBootWriter) {
+        uartModeService->isWriter() != wsoftBootWriter || nowDt != wsoftBootLoadcellDt ||
+        nowSck != wsoftBootLoadcellSck) {
       if (sourceChangedMs == 0) {
         sourceChangedMs = millis();
-        Serial.println(F("[WSoft] Source or role changed: restarting in 2 s"));
+        Serial.println(F("[WSoft] Source, role or HX711 pins changed: restarting in 2 s"));
       } else if (millis() - sourceChangedMs > 2000UL) {
         ESP.restart();
       }

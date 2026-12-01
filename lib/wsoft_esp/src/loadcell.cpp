@@ -214,6 +214,8 @@ void loadcell_info(LoadcellInfo *out) {
   memset(out, 0, sizeof *out);
   portENTER_CRITICAL(&lock);
   out->started = started;
+  out->dt_pin = started ? pin_dt : -1;
+  out->sck_pin = started ? pin_sck : -1;
   out->have_raw = live_raw(&out->raw);
   out->cal = cal;
   out->have_weight = live_weight(out->raw, out->have_raw, &out->value);

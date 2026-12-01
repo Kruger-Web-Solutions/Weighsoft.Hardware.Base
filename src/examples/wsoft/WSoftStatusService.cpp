@@ -380,6 +380,14 @@ void WSoftStatusService::sendLoadcell(AsyncWebServerRequest* request, int code, 
   if (error != nullptr) root["error"] = error;
   if (message != nullptr) root["message"] = message;
   root["active"] = info.started;
+  // The pins the board reads the HX711 on (null when the source is not the load cell).
+  if (info.started) {
+    root["dt_pin"] = info.dt_pin;
+    root["sck_pin"] = info.sck_pin;
+  } else {
+    root["dt_pin"] = nullptr;
+    root["sck_pin"] = nullptr;
+  }
   root["present"] = info.present;
   if (info.have_raw) root["raw"] = (long)info.raw;
   else root["raw"] = nullptr;
@@ -492,6 +500,12 @@ void WSoftStatusService::begin() {
                  : source == WSOFT_SCREEN_LOADCELL ? F("[WSoft] Starting W-Soft screen (load cell on an HX711 board)...")
                  : source == WSOFT_SCREEN_RS232 ? F("[WSoft] Starting W-Soft screen (RS232 scale via the Serial reader)...")
                                                 : F("[WSoft] Starting W-Soft screen (RS485 DJB on Serial1)..."));
+  if (source == WSOFT_SCREEN_LOADCELL) {
+    int dt = -1, sck = -1;
+    _settingsService->loadcellPins(&dt, &sck);
+    Serial.printf("[WSoft] HX711 pins: DT GPIO%d, SCK GPIO%d\n", dt, sck);
+    wsoft_screen_set_loadcell_pins(dt, sck);
+  }
   wsoft_screen_setup(source);
   xTaskCreatePinnedToCore(screenTask,
                           "wsoftScreen",

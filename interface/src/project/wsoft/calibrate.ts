@@ -9,6 +9,7 @@
 // that goes through on the audit counter.
 
 import { WSoftDjbRequest, WSoftStatus } from './types';
+import { noCellText } from './loadcellPins';
 
 /** A typed test weight the scale can take. */
 export interface TestWeight {
@@ -139,6 +140,10 @@ export const calibrateBlock = (status: WSoftStatus, cellPresent?: boolean): Cali
   return undefined;
 };
 
+/** The message for a block; no_cell names the HX711 pins the board reads (from /wsoftLoadcell). */
+export const calibrateBlockText = (block: CalibrateBlock, dt?: number | null, sck?: number | null): string =>
+  block === 'no_cell' ? noCellText(dt, sck) : CALIBRATE_BLOCK_TEXT[block];
+
 export const CALIBRATE_BLOCK_TEXT: Record<CalibrateBlock, string> = {
   writer:
     'This board is a Writer: it shows the weigh board\'s weight and has no scale of its own. ' +
@@ -148,9 +153,8 @@ export const CALIBRATE_BLOCK_TEXT: Record<CalibrateBlock, string> = {
     'technician menu), not from here. The board only reads the weight it sends.',
   approval: 'Approval is ON. Switch Approval off on the Live tab before calibrating.',
   not_linked: 'The board can not see the junction box. Check the RS485 cable.',
-  no_cell:
-    'No reading from the load cell board. Check the four wires on the CN1 plug: ' +
-    'VCC to 3.3V, GND to GND, DT to IO22, SCK to IO27.'
+  // Only a fallback: the Calibrate tab shows noCellText() with the pins the board really uses.
+  no_cell: noCellText()
 };
 
 // The junction box's first load cell (LC1). Its AD value is register 41003 in

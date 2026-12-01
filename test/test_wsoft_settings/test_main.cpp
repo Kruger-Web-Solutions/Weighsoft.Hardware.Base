@@ -327,6 +327,35 @@ void test_pack_set_defaults_updates_and_rejects_bad_values() {
   TEST_ASSERT_EQUAL_INT32(0, s.pack_set.tolerance_g);
 }
 
+void test_loadcell_pins_default_store_and_reject() {
+  WSoftSettingsData s = defaults();
+  TEST_ASSERT_EQUAL_INT(-1, s.loadcell_dt);
+  TEST_ASSERT_EQUAL_INT(-1, s.loadcell_sck);
+  WSoftSettingsInput in;
+  in.has_loadcell_pins = true;
+  in.loadcell_dt = 38;
+  in.loadcell_sck = 39;
+  TEST_ASSERT_EQUAL(WSOFT_SETTINGS_CHANGED, wsoft_settings_update(in, &s));
+  TEST_ASSERT_EQUAL_INT(38, s.loadcell_dt);
+  TEST_ASSERT_EQUAL_INT(39, s.loadcell_sck);
+  TEST_ASSERT_EQUAL(WSOFT_SETTINGS_UNCHANGED, wsoft_settings_update(in, &s));
+  const int64_t bad[][2] = {{5, 5}, {5, -1}, {-1, 5}, {-2, 5}, {5, 49}};
+  for (const auto &pair : bad) {
+    WSoftSettingsInput b;
+    b.has_loadcell_pins = true;
+    b.loadcell_dt = pair[0];
+    b.loadcell_sck = pair[1];
+    TEST_ASSERT_EQUAL(WSOFT_SETTINGS_ERROR, wsoft_settings_update(b, &s));
+    TEST_ASSERT_EQUAL_INT(38, s.loadcell_dt);
+    TEST_ASSERT_EQUAL_INT(39, s.loadcell_sck);
+  }
+  // An old page that does not send the pins puts them back to the board default.
+  WSoftSettingsInput old;
+  TEST_ASSERT_EQUAL(WSOFT_SETTINGS_CHANGED, wsoft_settings_update(old, &s));
+  TEST_ASSERT_EQUAL_INT(-1, s.loadcell_dt);
+  TEST_ASSERT_EQUAL_INT(-1, s.loadcell_sck);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_defaults);
@@ -349,5 +378,6 @@ int main(int, char **) {
   RUN_TEST(test_alarm_test_switch_is_off_by_default_and_an_old_page_turns_it_off);
   RUN_TEST(test_bad_relay_numbers_are_rejected_without_change);
   RUN_TEST(test_pack_set_defaults_updates_and_rejects_bad_values);
+  RUN_TEST(test_loadcell_pins_default_store_and_reject);
   return UNITY_END();
 }

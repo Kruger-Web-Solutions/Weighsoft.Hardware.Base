@@ -69,6 +69,10 @@ struct WSoftSettingsData {
   // Pack-Size Auto-Save (OFF by default). When enabled and no Hi-Lo product is selected,
   // Auto save only saves settled net weights within tolerance_g of one of targets_g.
   WsoftPackSet pack_set;
+  // HX711 load cell pins (Rhyno, 1 Dec 2026): -1 = this board's default (wsoft_loadcell_pins.h).
+  // Which pins a board allows is checked by the settings service, which knows the board.
+  int8_t loadcell_dt;
+  int8_t loadcell_sck;
 };
 
 // One field per option. A missing field (has_* false or a null string) takes its default:
@@ -107,7 +111,13 @@ struct WSoftSettingsInput {
   bool has_pack_set_targets_g = false;
   uint8_t pack_set_count = 0;
   int64_t pack_set_targets_g[WSOFT_PACK_SET_MAX] = {};
+  // -1 = board default, else a GPIO number 0..WSOFT_GPIO_MAX; both -1 or both set and different.
+  bool has_loadcell_pins = false;
+  int64_t loadcell_dt = -1;
+  int64_t loadcell_sck = -1;
 };
+
+static const int WSOFT_GPIO_MAX = 48;
 
 enum WSoftSettingsResult { WSOFT_SETTINGS_UNCHANGED, WSOFT_SETTINGS_CHANGED, WSOFT_SETTINGS_ERROR };
 

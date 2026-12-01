@@ -43,7 +43,7 @@ fine at 40 MHz.
 
 The SD card header (4 pins) is not used.
 
-Pins that stay as on the headless S3: scale UART RX 18 / TX 17, HX711 DT 1 / SCK 2,
+Pins that stay as on the headless S3: scale UART RX 18 / TX 17, HX711 DT 1 / SCK 2 (other free pins can be picked on W-Soft > Settings since 1 Dec 2026),
 relays 4 / 5 / 6, RGB LED 48, USB 19 / 20. Never use 0, 3, 45, 46 (strapping), 26-32 (flash),
 35-37 (octal PSRAM), 43 / 44 (UART0).
 

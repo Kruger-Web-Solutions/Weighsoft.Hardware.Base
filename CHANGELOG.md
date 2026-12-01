@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **W-Soft: pick the HX711 load cell pins on the Settings tab** (Rhyno, 1 Dec 2026). With
+  "Weight comes from" set to Load cell, two lists pick the DT and SCK GPIO pins. Each board only
+  offers pins that are safe and free on it (`lib/wsoft_core/src/wsoft_loadcell_pins.*`: S3 skips
+  strapping, USB, flash, PSRAM, UART0, scale UART, relays and the LED; the 3.5" S3 also skips its
+  screen; the yellow board offers CN1 22/27 only; the Waveshare 6/9). "Board default" keeps the
+  old build pins, so nothing changes for a board that never picks. The board refuses any other
+  pin, and new pins restart it. The Calibrate tab's "No reading" message now names the pins the
+  board really reads (`dt_pin` / `sck_pin` on `/rest/wsoftLoadcell`), not the yellow board's
+  IO22/IO27 for every board. Host test `test_wsoft_loadcell_pins`, web test `loadcellPins.test.ts`.
 - **W-Soft: the screen goes to the Hub's Control room** (26 Nov 2026, Hub ADR 0010). A paired
   board pushes the words on its screen (the same JSON as `/rest/wsoftScreen`) with a signed
   `POST /api/v1/ingest/screen`: at most every 3 s while the screen changes, else every 30 s,

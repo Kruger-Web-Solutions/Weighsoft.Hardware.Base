@@ -28,6 +28,8 @@ bool loadcell_weight(int32_t *value, int *decimals, int *unit);
 
 struct LoadcellInfo {
   bool started;     // loadcell_begin ran (the source is the load cell)
+  int dt_pin;       // the GPIO pins in use since the start (-1 when not started)
+  int sck_pin;
   bool present;     // a count arrived in the last second
   bool have_raw;    // the average below is usable
   int32_t raw;      // the averaged count

@@ -12,7 +12,7 @@ import { useWs } from '../../utils';
 import * as WSoftApi from './api';
 import { WSOFT_STATUS_WEBSOCKET_URL } from './api';
 import {
-  adWriteRequest, alarmReadRequest, CALIBRATE_BLOCK_TEXT, calibrateBlock, calibratesLoadcell, digitsText, noiseText,
+  adWriteRequest, alarmReadRequest, CALIBRATE_BLOCK_TEXT, calibrateBlock, calibrateBlockText, calibratesLoadcell, digitsText, noiseText,
   parseTestWeight, TestWeight
 } from './calibrate';
 import { boardErrorText, plainError } from './errors';
@@ -239,7 +239,13 @@ const WSoftCalibrate: FC = () => {
         {alarmText && <Typography variant="body2">{alarmText}</Typography>}
       </Paper>
 
-      {block && <MessageBox level={block === 'approval' ? 'warning' : 'error'} message={CALIBRATE_BLOCK_TEXT[block]} my={2} />}
+      {block && (
+        <MessageBox
+          level={block === 'approval' ? 'warning' : 'error'}
+          message={calibrateBlockText(block, cell?.dt_pin, cell?.sck_pin)}
+          my={2}
+        />
+      )}
       {onCell && cell && cell.present && !cell.calibrated && (
         <MessageBox
           level="info"

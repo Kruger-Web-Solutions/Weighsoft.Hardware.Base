@@ -14,6 +14,7 @@ import WSoftPinForm from './WSoftPinForm';
 import WSoftRelayTest from './WSoftRelayTest';
 import WSoftWifiUpdateForm from './WSoftWifiUpdateForm';
 import * as WSoftApi from './api';
+import { BOARD_DEFAULT_PIN, effectiveLoadcellPins, fillOtherPin, loadcellPinsProblem, pinLabel } from './loadcellPins';
 import { DEFAULT_PACK_SET, formatPackTargets, PACK_SET_MAX, parsePackTargets, toleranceProblem } from './packSet';
 import { WSoftPackSet, WSoftSettings } from './types';
 import { WSOFT_SETTINGS_VALIDATOR } from './validators';
@@ -34,6 +35,7 @@ const WSoftSettingsForm: FC = () => {
   const [targetsInput, setTargetsInput] = useState<string>();
   const [targetsError, setTargetsError] = useState<string>();
   const [toleranceError, setToleranceError] = useState<string>();
+  const [pinsError, setPinsError] = useState<string>();
   const {
     loadData, saving, data, setData, saveData, errorMessage
   } = useRest<WSoftSettings>({ read: WSoftApi.readWSoftSettings, update: WSoftApi.updateWSoftSettings });
@@ -71,7 +73,53 @@ const WSoftSettingsForm: FC = () => {
       updatePackSet({ tolerance_g: Number.isNaN(num) ? -1 : num });
     };
 
+    const pinChoices = data.loadcell_pin_choices ?? [];
+    const pinDt = data.loadcell_dt ?? BOARD_DEFAULT_PIN;
+    const pinSck = data.loadcell_sck ?? BOARD_DEFAULT_PIN;
+    const pinsInUse = effectiveLoadcellPins(
+      pinDt, pinSck, data.loadcell_default_dt ?? BOARD_DEFAULT_PIN, data.loadcell_default_sck ?? BOARD_DEFAULT_PIN
+    );
+
+    const handlePinChange = (field: 'loadcell_dt' | 'loadcell_sck') => (event: ChangeEvent<HTMLInputElement>) => {
+      const pin = Number(event.target.value);
+      const next = { ...data, [field]: pin };
+      // Board default is one choice for both pins: picking it on one side sets both.
+      if (pin === BOARD_DEFAULT_PIN) {
+        next.loadcell_dt = BOARD_DEFAULT_PIN;
+        next.loadcell_sck = BOARD_DEFAULT_PIN;
+      } else {
+        const filled = fillOtherPin(field, pin, next.loadcell_dt ?? BOARD_DEFAULT_PIN, next.loadcell_sck ?? BOARD_DEFAULT_PIN,
+          data.loadcell_default_dt ?? BOARD_DEFAULT_PIN, data.loadcell_default_sck ?? BOARD_DEFAULT_PIN);
+        next.loadcell_dt = filled.dt;
+        next.loadcell_sck = filled.sck;
+      }
+      setPinsError(loadcellPinsProblem(next.loadcell_dt ?? BOARD_DEFAULT_PIN, next.loadcell_sck ?? BOARD_DEFAULT_PIN, pinChoices));
+      setData(next);
+    };
+
+    const pinSelect = (field: 'loadcell_dt' | 'loadcell_sck', label: string, value: number, other: number,
+      defaultPin?: number) => (
+        <TextField
+          name={field}
+          label={label}
+          value={value}
+          fullWidth
+          select
+          variant="outlined"
+          margin="normal"
+          onChange={handlePinChange(field)}
+        >
+          <MenuItem value={BOARD_DEFAULT_PIN}>{pinLabel(BOARD_DEFAULT_PIN, defaultPin)}</MenuItem>
+          {pinChoices.map((pin) => (
+            <MenuItem key={pin} value={pin} disabled={pin === other}>{pinLabel(pin)}</MenuItem>
+          ))}
+        </TextField>
+      );
+
     const validateAndSubmit = async () => {
+      const pinsProblem = loadcellPinsProblem(pinDt, pinSck, pinChoices);
+      setPinsError(pinsProblem);
+      if (pinsProblem) return;
       const parsedTargets = parsePackTargets(shownTargets, packMax);
       const tolErr = toleranceProblem(packSet.tolerance_g);
       setTargetsError(parsedTargets.error);
@@ -120,6 +168,18 @@ const WSoftSettingsForm: FC = () => {
             {data.loadcell_available ? 'Load cell (HX711 board)' : 'Load cell (needs add-on wiring)'}
           </MenuItem>
         </ValidatedTextField>
+        {data.source === 'loadcell' && data.loadcell_available && pinChoices.length > 0 && (
+          <>
+            {pinSelect('loadcell_dt', 'HX711 DT pin (data)', pinDt, pinSck, data.loadcell_default_dt)}
+            {pinSelect('loadcell_sck', 'HX711 SCK pin (clock)', pinSck, pinDt, data.loadcell_default_sck)}
+            <Typography variant="body2" color={pinsError ? 'error' : 'text.secondary'}>
+              {pinsError ??
+                `The board reads the HX711 on DT GPIO${pinsInUse.dt} and SCK GPIO${pinsInUse.sck}. ` +
+                'Power it from 3.3V, never 5V. The list only shows pins that are free and safe on this board. ' +
+                'Saving new pins restarts the board.'}
+            </Typography>
+          </>
+        )}
         <>
           {!data.relay_available && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
