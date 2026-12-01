@@ -1,0 +1,22 @@
+{
+  "contract": "hub-packing-v1",
+  "format": "POST /api/v1/ingest/packing: a signed board request and the Hub signed pack sizes, auto switch, steady time and assigned packer for that scale",
+  "source": "Hub docs/adr/0012-pack-sizes-per-scale.md (contract P1)",
+  "status": "frozen wire vector, generated once with Node crypto HMAC-SHA256 (independent of the Hub codec). The Hub test replays it byte for byte; the board host test verifies the response with it.",
+  "request_signing": "ASCII \"scale-models-hub-v1\" + LF + key_id + LF + timestamp + LF + nonce + LF + exact UTF-8 request body bytes; HMAC-SHA256 with the 32-byte key sha256(pairing secret)",
+  "response_signing": "ASCII \"scale-models-hub-packing-v1\" + LF + key_id + LF + Hub timestamp + LF + the REQUEST nonce + LF + exact UTF-8 response body bytes; same HMAC key; Content-Type exactly application/json",
+  "pairing_secret_utf8": "wsoft-packing-fixture-secret",
+  "hmac_key": "sha256 of the UTF-8 bytes of pairing_secret_utf8 (32 bytes)",
+  "key_id": "k-packing-fixture",
+  "nonce": "fedcba9876543210fedcba9876543210",
+  "request": {
+    "timestamp": "1796126400",
+    "body": "{}",
+    "x_scalemodels_signature": "sha256=b2581edd515500dbdd4063d3ca60456d8697e1a28144c75914612b2533261b82"
+  },
+  "response": {
+    "timestamp": "1796126405",
+    "body": "{\"auto\":true,\"steady_s\":3,\"sizes\":[{\"code\":\"BAG1KG\",\"name\":\"1 kg bag\",\"target_g\":1000,\"low_g\":980,\"high_g\":1050},{\"code\":\"BAG3KG\",\"name\":\"3 kg bag\",\"target_g\":3000,\"low_g\":2970,\"high_g\":3100},{\"code\":\"BAG5KG\",\"name\":\"5 kg bag\",\"target_g\":5000,\"low_g\":4950,\"high_g\":5150}],\"packer\":{\"code\":\"P001\",\"name\":\"Thandi\"}}",
+    "x_scalemodels_signature": "sha256=633e95b43b054d52655510dbbd756c87cfd6ab1ba8a8b9621c33dac406dc6fef"
+  }
+}

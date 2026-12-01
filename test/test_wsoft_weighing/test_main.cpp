@@ -203,6 +203,74 @@ void test_auto_save_counts_down_before_it_saves() {
   TEST_ASSERT_EQUAL(0, d.saver.countdown());
 }
 
+// Hub ADR 0012: auto pack mode makes the auto-save wait the Hub's steady time (1 to 9 s). A saver
+// nobody sets keeps WSOFT_AUTO_SAVE_MS, so every board that never uses pack sizes is unchanged.
+void test_auto_save_wait_defaults_to_three_seconds_and_is_clamped() {
+  WsoftWeighingSaver saver{1};
+  TEST_ASSERT_EQUAL_UINT32(WSOFT_AUTO_SAVE_MS, saver.auto_save_ms());
+  TEST_ASSERT_EQUAL_UINT32(3000, saver.auto_save_ms());
+  const uint32_t asked[] = {0, 999, 1000, 4500, 9000, 9001, 0xFFFFFFFFu, WSOFT_AUTO_SAVE_MS};
+  const uint32_t kept[] = {1000, 1000, 1000, 4500, 9000, 9000, 9000, 3000};
+  for (size_t i = 0; i < sizeof asked / sizeof asked[0]; i++) {
+    saver.set_auto_save_ms(asked[i]);
+    TEST_ASSERT_EQUAL_UINT32(kept[i], saver.auto_save_ms());
+  }
+  TEST_ASSERT_EQUAL_UINT32(1000, WSOFT_AUTO_SAVE_MIN_MS);
+  TEST_ASSERT_EQUAL_UINT32(9000, WSOFT_AUTO_SAVE_MAX_MS);
+}
+
+void test_auto_save_after_a_one_second_steady_time() {
+  Bench b;
+  b.saver.set_auto_save_ms(1000);
+  b.feed(0, 4, true);
+  TEST_ASSERT_EQUAL(0, b.feed(1002, 1, true));  // the load arrives: 1 s to go
+  TEST_ASSERT_EQUAL(1, b.saver.countdown());
+  TEST_ASSERT_EQUAL(0, b.feed(1002, 3, true));  // 0.75 s still: not yet
+  TEST_ASSERT_EQUAL(1, b.saver.countdown());
+  TEST_ASSERT_EQUAL(1, b.feed(1002, 1, true));  // 1 s: saved
+  TEST_ASSERT_EQUAL(0, b.saver.countdown());
+  TEST_ASSERT_EQUAL(0, b.feed(1002, 8, true));  // the saved load stays on: once only
+}
+
+void test_auto_save_after_a_nine_second_steady_time() {
+  Bench b;
+  b.saver.set_auto_save_ms(9000);
+  b.feed(0, 4, true);
+  TEST_ASSERT_EQUAL(0, b.feed(5010, 1, true));  // the load arrives: the count starts at 9
+  TEST_ASSERT_EQUAL(9, b.saver.countdown());
+  TEST_ASSERT_EQUAL(0, b.feed(5010, 4, true));  // 1 s still
+  TEST_ASSERT_EQUAL(8, b.saver.countdown());
+  TEST_ASSERT_EQUAL(0, b.feed(5010, 12, true));  // 4 s still
+  TEST_ASSERT_EQUAL(5, b.saver.countdown());
+  TEST_ASSERT_EQUAL(0, b.feed(5010, 19, true));  // 8.75 s still: not yet
+  TEST_ASSERT_EQUAL(1, b.saver.countdown());
+  TEST_ASSERT_EQUAL(1, b.feed(5010, 1, true));  // 9 s: saved
+  TEST_ASSERT_EQUAL(0, b.saver.countdown());
+  // A tap never waits for it: the usual steady second is enough.
+  Bench c;
+  c.saver.set_auto_save_ms(9000);
+  c.feed(0, 4, false);
+  c.feed(5010, 5, false);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, c.tap(5010));
+}
+
+// The wait is read on every reading: back at WSOFT_AUTO_SAVE_MS (auto pack mode off) the next
+// load saves after 3 s again, and a load already still that long saves on the next reading.
+void test_auto_save_wait_follows_the_latest_setting() {
+  Bench b;
+  b.saver.set_auto_save_ms(9000);
+  b.feed(0, 4, true);
+  TEST_ASSERT_EQUAL(0, b.feed(3120, 13, true));  // 3 s still: under the 9 s wait
+  TEST_ASSERT_EQUAL(6, b.saver.countdown());
+  b.saver.set_auto_save_ms(WSOFT_AUTO_SAVE_MS);
+  TEST_ASSERT_EQUAL(1, b.feed(3120, 1, true));  // 3.25 s still >= 3 s: saved at once
+  b.feed(0, 4, true);
+  TEST_ASSERT_EQUAL(0, b.feed(3120, 1, true));
+  TEST_ASSERT_EQUAL(3, b.saver.countdown());  // 3, 2, 1 as before
+  TEST_ASSERT_EQUAL(0, b.feed(3120, 11, true));  // 2.75 s
+  TEST_ASSERT_EQUAL(1, b.feed(3120, 1, true));   // 3 s
+}
+
 // Rhyno, 8 Nov 2026: no second weighing (auto save or tap) until the scale went back to 0.
 void test_a_second_weighing_needs_the_scale_back_at_zero() {
   Bench b;
@@ -544,6 +612,10 @@ int main(int, char **) {
   RUN_TEST(test_json_refuses_unsendable_weighings);
   RUN_TEST(test_auto_save_once_per_settled_load);
   RUN_TEST(test_auto_save_counts_down_before_it_saves);
+  RUN_TEST(test_auto_save_wait_defaults_to_three_seconds_and_is_clamped);
+  RUN_TEST(test_auto_save_after_a_one_second_steady_time);
+  RUN_TEST(test_auto_save_after_a_nine_second_steady_time);
+  RUN_TEST(test_auto_save_wait_follows_the_latest_setting);
   RUN_TEST(test_a_second_weighing_needs_the_scale_back_at_zero);
   RUN_TEST(test_after_boot_the_scale_must_show_zero_first);
   RUN_TEST(test_auto_save_off_saves_nothing_by_itself);

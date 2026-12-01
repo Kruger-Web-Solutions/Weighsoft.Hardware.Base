@@ -130,6 +130,8 @@ bool read_default(WsoftJsonReader &r, WsoftHiloList *out) {
 
 }  // namespace
 
+bool wsoft_hilo_read_product(WsoftJsonReader &r, WsoftHiloProduct *p) { return p != nullptr && read_product(r, p); }
+
 bool wsoft_hilo_parse(const char *body, size_t length, WsoftHiloList *out) {
   if (body == nullptr || out == nullptr) return false;
   *out = WsoftHiloList();
@@ -260,9 +262,10 @@ bool wsoft_hilo_json(const WsoftHiloStamp &stamp, const char *reading_kg, char *
   }
   int n = snprintf(out, size,
                    ",\"hi_lo\":{\"state\":\"%s\",\"reading_kg\":%s,\"target_kg\":%s,\"low_limit_kg\":%s,"
-                   "\"high_limit_kg\":%s,\"deadband_kg\":0,\"tolerance\":{\"source\":\"hub-hilo-v1\"%s},"
+                   "\"high_limit_kg\":%s,\"deadband_kg\":0,\"tolerance\":{\"source\":\"%s\"%s},"
                    "\"auto_saved\":%s,\"product_code\":\"%s\"}",
                    wsoft_hilo_state_wire(stamp.state), reading_kg, target, low, high,
+                   stamp.packing ? "hub-packing-v1" : "hub-hilo-v1",
                    stamp.overridden ? ",\"operator_override\":true" : "",
                    stamp.auto_saved ? "true" : "false", stamp.code);
   return n > 0 && (size_t)n < size;

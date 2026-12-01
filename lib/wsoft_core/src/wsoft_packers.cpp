@@ -275,9 +275,16 @@ size_t WsoftPackerStrip::expire_idle(uint32_t now_ms, uint32_t idle_timeout_ms) 
 
 // ---------- Count & block rules ----------
 
-WsoftSaveResult wsoft_packer_save_hold(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip) {
-  if (!roster.require_packer_bags) return WSOFT_SAVE_NONE;
+const char *wsoft_packer_effective_code(const WsoftPackerStrip &strip, const char *assigned) {
   const char *active = strip.active();
+  if (active[0] != 0) return active;
+  return assigned != nullptr ? assigned : "";
+}
+
+WsoftSaveResult wsoft_packer_save_hold(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
+                                       const char *assigned) {
+  if (!roster.require_packer_bags) return WSOFT_SAVE_NONE;
+  const char *active = wsoft_packer_effective_code(strip, assigned);
   if (active[0] == 0) return WSOFT_SAVE_NEED_PACKER;
   const WsoftPackerEntry *p = wsoft_packer_find(roster, active);
   if (p == nullptr) return WSOFT_SAVE_NEED_PACKER;

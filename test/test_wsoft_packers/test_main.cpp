@@ -279,6 +279,94 @@ void test_hard_stop_count_rules_and_void_credit() {
   TEST_ASSERT_EQUAL(0, (int)roster.packers[0].remaining);
 }
 
+// Hub ADR 0012: a screenless scale has no strip to tap a name on. With bag tracking on, the packer
+// the Hub assigned to the scale stands in while nobody is active on the strip, under the same
+// NEED_PACKER / NO_BAGS rules. A packer active on the strip always wins.
+static void two_packer_roster(WsoftPackerRoster *roster) {
+  roster->require_packer_bags = true;
+  roster->count = 2;
+  strcpy(roster->packers[0].packer_id, "p-thandi");
+  strcpy(roster->packers[0].code, "P001");
+  strcpy(roster->packers[0].name, "Thandi");
+  strcpy(roster->packers[0].batch_id, "b-thandi");
+  roster->packers[0].has_batch = true;
+  roster->packers[0].issued = 5;
+  roster->packers[0].remaining = 5;
+  strcpy(roster->packers[1].packer_id, "p-koos");
+  strcpy(roster->packers[1].code, "P002");
+  strcpy(roster->packers[1].name, "Koos");
+  roster->packers[1].remaining = 0;
+}
+
+void test_save_hold_falls_back_to_the_hub_assigned_packer() {
+  WsoftPackerRoster roster;
+  WsoftPackerStrip strip;
+  // Bag tracking off (the default): nothing holds, assigned or not.
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P001"));
+  two_packer_roster(&roster);
+  // No assigned packer: exactly today's rules.
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, nullptr));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, ""));
+  // Assigned, with bags left: saves go through (codes match case-insensitively, like the strip).
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "p001"));
+  // Assigned, 0 bags left: the hard stop.
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NO_BAGS, wsoft_packer_save_hold(roster, strip, "P002"));
+  // Assigned but not in the roster: no packer to count for.
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, "P009"));
+  // A strip packer always wins, whatever the assigned one would say.
+  TEST_ASSERT_TRUE(strip.sign_in("P002", 1000));  // 0 bags
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NO_BAGS, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_TRUE(strip.sign_in("P001", 2000));  // 5 bags
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P002"));
+  TEST_ASSERT_TRUE(strip.sign_in("P007", 3000));  // tapped in, but not in the roster
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, "P001"));
+}
+
+void test_effective_packer_is_the_strip_packer_else_the_assigned_one() {
+  WsoftPackerStrip strip;
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(strip, nullptr));
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(strip, ""));
+  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(strip, "P001"));
+  TEST_ASSERT_TRUE(strip.sign_in("P002", 1000));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, nullptr));
+  strip.clear_active();  // signed in, but nobody active: the assigned packer again
+  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(strip, "P001"));
+}
+
+// A screenless scale in auto pack mode with bag tracking on: the assigned packer's bags are counted
+// down by each auto save, and the hard stop holds auto save at 0 like a tapped-in packer.
+void test_assigned_packer_counts_bags_and_stops_at_zero() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  roster.packers[0].remaining = 1;
+  WsoftPackerStrip strip;  // nobody taps in on a screenless scale
+  const char *assigned = "P001";
+  WsoftWeighingSaver saver{1};
+  TradeWeight issued;
+  uint32_t t = 0;
+  int64_t now = 1762520400;
+  int saved = 0;
+  for (int load = 0; load < 2; load++) {
+    for (int i = 0; i < 4; i++, t += 250) {
+      saver.update({true, true, true, false, 0, 0, 1, t, now}, true, false, false, &issued,
+                   wsoft_packer_save_hold(roster, strip, assigned));
+    }
+    for (int i = 0; i < 20; i++, t += 250) {
+      if (saver.update({true, true, true, false, 1002, 3, 1, t, now}, true, false, false, &issued,
+                       wsoft_packer_save_hold(roster, strip, assigned)) == WSOFT_SAVE_SAVED) {
+        saved++;
+        TEST_ASSERT_TRUE(wsoft_packer_record_save(&roster, wsoft_packer_effective_code(strip, assigned), nullptr));
+      }
+    }
+  }
+  TEST_ASSERT_EQUAL(1, saved);  // the second bag is held: none left
+  TEST_ASSERT_EQUAL(0, (int)roster.packers[0].remaining);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NO_BAGS, saver.waiting());
+}
+
 void test_floor_manager_issue_and_handin() {
   WsoftPackerRoster roster;
   roster.require_packer_bags = true;
@@ -388,6 +476,9 @@ int main(int, char **) {
   RUN_TEST(test_packer_pin_format_is_3_to_4_digits_and_45s_lock);
   RUN_TEST(test_strip_8_slots_select_idle_timeout_and_eviction);
   RUN_TEST(test_hard_stop_count_rules_and_void_credit);
+  RUN_TEST(test_save_hold_falls_back_to_the_hub_assigned_packer);
+  RUN_TEST(test_effective_packer_is_the_strip_packer_else_the_assigned_one);
+  RUN_TEST(test_assigned_packer_counts_bags_and_stops_at_zero);
   RUN_TEST(test_floor_manager_issue_and_handin);
   RUN_TEST(test_weighing_json_unchanged_when_packer_fields_null_or_empty);
   return UNITY_END();
