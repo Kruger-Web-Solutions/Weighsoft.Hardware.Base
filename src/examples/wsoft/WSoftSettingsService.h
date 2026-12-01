@@ -17,6 +17,7 @@
 #include <SettingValue.h>
 
 #include <wsoft_settings.h>
+#include <wsoft_loadcell_pins.h>
 
 #define WSOFT_SETTINGS_ENDPOINT_PATH "/rest/wsoftSettings"
 #define WSOFT_SETTINGS_SOCKET_PATH "/ws/wsoftSettings"
@@ -47,6 +48,17 @@
 #define WSOFT_HAS_RELAY_LIGHT 0
 #endif
 
+// Which pin list this board offers the HX711 (wsoft_loadcell_pins.h).
+#if defined(WSOFT_BOARD_CYD) && WSOFT_BOARD_CYD
+#define WSOFT_PIN_BOARD WSOFT_PIN_BOARD_CYD
+#elif defined(WSOFT_BOARD_S3_35) && WSOFT_BOARD_S3_35
+#define WSOFT_PIN_BOARD WSOFT_PIN_BOARD_S3_35
+#elif defined(WSOFT_BOARD_HEADLESS) && WSOFT_BOARD_HEADLESS
+#define WSOFT_PIN_BOARD WSOFT_PIN_BOARD_S3_HEADLESS
+#else
+#define WSOFT_PIN_BOARD WSOFT_PIN_BOARD_WAVESHARE43
+#endif
+
 class WSoftSettings {
  public:
   WSoftSettingsData data;
@@ -69,6 +81,8 @@ class WSoftSettings {
     root["alarm_test_save"] = settings.data.alarm_test_save;
     root["esp_led"] = settings.data.esp_led;
     root["relay_light"] = settings.data.relay_light;
+    root["loadcell_dt"] = (int)settings.data.loadcell_dt;
+    root["loadcell_sck"] = (int)settings.data.loadcell_sck;
     JsonObject packSet = root.createNestedObject("pack_set");
     packSet["enabled"] = settings.data.pack_set.enabled;
     packSet["tolerance_g"] = settings.data.pack_set.tolerance_g;
@@ -90,6 +104,12 @@ class WSoftSettings {
     root["relay_available"] = FT_ENABLED(FT_WSOFT_RELAY) != 0;
     root["esp_led_available"] = WSOFT_HAS_ESP_LED != 0;
     root["relay_light_available"] = WSOFT_HAS_RELAY_LIGHT != 0;
+    // The HX711 pins this board offers, and its default pins.
+    WsoftPinChoices choices = wsoft_loadcell_pin_choices(WSOFT_PIN_BOARD);
+    JsonArray pins = root.createNestedArray("loadcell_pin_choices");
+    for (uint8_t i = 0; i < choices.count; i++) pins.add((int)choices.pins[i]);
+    root["loadcell_default_dt"] = (int)choices.default_dt;
+    root["loadcell_default_sck"] = (int)choices.default_sck;
   }
 
   static StateUpdateResult update(JsonObject& root, WSoftSettings& settings) {
@@ -167,6 +187,21 @@ class WSoftSettings {
         }
       }
     }
+    // HX711 pins: both whole numbers or both left out. -1/-1 = this board's default. A pin that is
+    // not on this board's list (flash, screen, relay, UART...) is refused, never stored.
+    bool hasDt = false, hasSck = false;
+    if (!relayNumber(root["loadcell_dt"], &hasDt, &in.loadcell_dt) ||
+        !relayNumber(root["loadcell_sck"], &hasSck, &in.loadcell_sck) || hasDt != hasSck) {
+      return StateUpdateResult::ERROR;
+    }
+    if (hasDt) {
+      in.has_loadcell_pins = true;
+      if (in.loadcell_dt < -1 || in.loadcell_dt > WSOFT_GPIO_MAX || in.loadcell_sck < -1 ||
+          in.loadcell_sck > WSOFT_GPIO_MAX ||
+          !wsoft_loadcell_pins_valid(WSOFT_PIN_BOARD, (int)in.loadcell_dt, (int)in.loadcell_sck)) {
+        return StateUpdateResult::ERROR;
+      }
+    }
 #if !FT_ENABLED(FT_WSOFT_RELAY)
     // This board has no relay outputs: the switch stays off whatever is sent.
     if (in.relay_enabled) return StateUpdateResult::ERROR;
@@ -216,6 +251,8 @@ class WSoftSettingsService : public StatefulService<WSoftSettings> {
   void relayConfig(bool* enabled, uint8_t* low, uint8_t* ok, uint8_t* high, bool* light = nullptr);
   // The "ESP LED" switch (the board's RGB LED shows the Hi-Lo zone).
   bool espLed();
+  // The HX711 pins to use at boot: the saved pair, or this board's default pins.
+  void loadcellPins(int* dt, int* sck);
   // Set once at boot from the board's role (UartModeService): true = Writer mode.
   void setWriterMode(bool writer) { _writerMode = writer; }
   bool writerMode() const { return _writerMode; }

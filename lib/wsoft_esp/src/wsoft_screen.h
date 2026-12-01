@@ -26,6 +26,9 @@ void wsoft_screen_loop();
 // lock is).
 typedef bool (*WsoftLineReader)(char *weight, size_t size, uint32_t *received_ms, int *unit);
 void wsoft_screen_set_line_reader(WsoftLineReader reader);
+// The HX711 pins from W-Soft > Settings. Call before wsoft_screen_setup; without it the board
+// uses the pins its build names (WSOFT_LOADCELL_DT / _SCK).
+void wsoft_screen_set_loadcell_pins(int dt, int sck);
 
 // Copies the latest snapshot (written by the screen task after every poll).
 // Safe to call from any task; it only takes a short spinlock.

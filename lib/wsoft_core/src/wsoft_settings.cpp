@@ -23,6 +23,8 @@ void wsoft_settings_defaults(WSoftSettingsData *s) {
   s->esp_led = true;
   s->relay_light = false;
   wsoft_pack_set_defaults(&s->pack_set);
+  s->loadcell_dt = -1;
+  s->loadcell_sck = -1;
 }
 
 const char *wsoft_source_text(WSoftSource source) {
@@ -133,6 +135,16 @@ WSoftSettingsResult wsoft_settings_update(const WSoftSettingsInput &in, WSoftSet
     }
   }
   if (!wsoft_pack_set_valid(next.pack_set)) return WSOFT_SETTINGS_ERROR;
+  if (in.has_loadcell_pins) {
+    // Like a relay number, a pin has no safe value to clamp to.
+    if (in.loadcell_dt < -1 || in.loadcell_dt > WSOFT_GPIO_MAX) return WSOFT_SETTINGS_ERROR;
+    if (in.loadcell_sck < -1 || in.loadcell_sck > WSOFT_GPIO_MAX) return WSOFT_SETTINGS_ERROR;
+    bool both_default = in.loadcell_dt == -1 && in.loadcell_sck == -1;
+    if (!both_default && (in.loadcell_dt == -1 || in.loadcell_sck == -1)) return WSOFT_SETTINGS_ERROR;
+    if (!both_default && in.loadcell_dt == in.loadcell_sck) return WSOFT_SETTINGS_ERROR;
+    next.loadcell_dt = (int8_t)in.loadcell_dt;
+    next.loadcell_sck = (int8_t)in.loadcell_sck;
+  }
 
   bool changed = next.publish_interval_ms != s->publish_interval_ms || next.mqtt_enabled != s->mqtt_enabled ||
                  strcmp(next.mqtt_base_path, s->mqtt_base_path) != 0 || strcmp(next.mqtt_name, s->mqtt_name) != 0 ||
@@ -141,7 +153,8 @@ WSoftSettingsResult wsoft_settings_update(const WSoftSettingsInput &in, WSoftSet
                  next.relay_ok != s->relay_ok || next.relay_high != s->relay_high ||
                  next.relay_writer_follow != s->relay_writer_follow || next.alarm_test_save != s->alarm_test_save ||
                  next.esp_led != s->esp_led || next.relay_light != s->relay_light ||
-                 !wsoft_pack_set_same(next.pack_set, s->pack_set);
+                 !wsoft_pack_set_same(next.pack_set, s->pack_set) || next.loadcell_dt != s->loadcell_dt ||
+                 next.loadcell_sck != s->loadcell_sck;
   *s = next;
   return changed ? WSOFT_SETTINGS_CHANGED : WSOFT_SETTINGS_UNCHANGED;
 }

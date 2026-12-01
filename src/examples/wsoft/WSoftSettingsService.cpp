@@ -46,6 +46,15 @@ WSoftSource WSoftSettingsService::source() {
   return source;
 }
 
+void WSoftSettingsService::loadcellPins(int* dt, int* sck) {
+  int storedDt = -1, storedSck = -1;
+  read([&](const WSoftSettings& s) {
+    storedDt = s.data.loadcell_dt;
+    storedSck = s.data.loadcell_sck;
+  });
+  wsoft_loadcell_pins_resolve(WSOFT_PIN_BOARD, storedDt, storedSck, dt, sck);
+}
+
 uint32_t WSoftSettingsService::publishIntervalMs() {
   uint32_t ms = WSOFT_PUBLISH_DEFAULT_MS;
   read([&](const WSoftSettings& s) { ms = s.data.publish_interval_ms; });

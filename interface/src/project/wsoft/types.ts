@@ -61,6 +61,9 @@ export interface WSoftLoadcell {
   active: boolean;
   /** The HX711 answered in the last second. */
   present: boolean;
+  /** The GPIO pins the board reads the HX711 on; null when the source is not the load cell. */
+  dt_pin?: number | null;
+  sck_pin?: number | null;
   /** The averaged raw count, or null when the HX711 is silent. It moves when the load cell is pressed. */
   raw: number | null;
   /** The count stored as zero; null before zero is set. */
@@ -140,6 +143,14 @@ export interface WSoftSettings {
   rs232_available?: boolean;
   /** Read-only: true on boards built with pins for a load cell on an HX711 board (the yellow board). */
   loadcell_available?: boolean;
+  /** HX711 pins (GPIO numbers); -1 = this board's default. A change restarts the board. */
+  loadcell_dt?: number;
+  loadcell_sck?: number;
+  /** Read-only: the pins this board allows for the HX711 (safe and not used by anything else). */
+  loadcell_pin_choices?: number[];
+  /** Read-only: this board's default HX711 pins. */
+  loadcell_default_dt?: number;
+  loadcell_default_sck?: number;
   /** Read-only: base path with placeholders expanded, plus "/status". */
   mqtt_status_topic?: string;
   publish_interval_min_ms?: number;

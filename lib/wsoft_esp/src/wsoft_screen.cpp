@@ -70,7 +70,15 @@ static bool loadcell_mode = false;
 #ifndef WSOFT_LOADCELL_SCK
 #define WSOFT_LOADCELL_SCK -1
 #endif
+// The HX711 pins: the build's pins unless W-Soft > Settings picked others (Rhyno, 1 Dec 2026).
+static int loadcell_dt_pin = WSOFT_LOADCELL_DT;
+static int loadcell_sck_pin = WSOFT_LOADCELL_SCK;
 static WsoftLineReader line_reader = nullptr;
+
+void wsoft_screen_set_loadcell_pins(int dt, int sck) {
+  loadcell_dt_pin = dt;
+  loadcell_sck_pin = sck;
+}
 
 void wsoft_screen_set_line_reader(WsoftLineReader reader) {
   line_reader = reader;
@@ -406,7 +414,7 @@ void wsoft_screen_setup(WsoftScreenSource source) {
   if (loadcell_mode) {
     weighings_set_source("loadcell");
     ui_release_touch_bus();  // Waveshare: the HX711 clock is on the I2C plug's SCL
-    loadcell_begin(WSOFT_LOADCELL_DT, WSOFT_LOADCELL_SCK);
+    loadcell_begin(loadcell_dt_pin, loadcell_sck_pin);
   }
   hilo_begin();
   packers_begin();
