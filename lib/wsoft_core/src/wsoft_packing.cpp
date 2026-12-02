@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "wsoft_json_reader.h"
+#include "wsoft_weighing.h"
 
 namespace {
 
@@ -21,17 +22,6 @@ bool weighing_safe(const char *s) {
     if (*s == '"' || *s == '\\' || (unsigned char)*s < 0x20) return false;
   }
   return true;
-}
-
-// The packer's name goes into every weighing saved in auto pack mode, and a weighing that
-// wsoft_weighing_json refuses is lost (lib/wsoft_esp hub.cpp drops it). The Hub allows any
-// character in a name, so ", \ and control characters become ', / and a space.
-void make_weighing_safe(char *s) {
-  for (; *s; s++) {
-    if (*s == '"') *s = '\'';
-    else if (*s == '\\') *s = '/';
-    else if ((unsigned char)*s < 0x20) *s = ' ';
-  }
 }
 
 // Product codes are unique per organisation on the Hub whatever their case (COLLATE NOCASE).
@@ -108,7 +98,10 @@ bool read_packer(WsoftJsonReader &r, WsoftPackingConfig *cfg) {
     seen |= bit;
   } while (r.take(','));
   if (!r.take('}') || seen != ALL) return false;
-  make_weighing_safe(cfg->packer_name);
+  // The packer's name goes into every weighing saved in auto pack mode, and a weighing that
+  // wsoft_weighing_json refuses is lost. The Hub allows any character in a name, so ", \ and
+  // control characters become ', / and a space.
+  wsoft_make_weighing_safe(cfg->packer_name);
   cfg->has_packer = true;
   return true;
 }

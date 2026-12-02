@@ -49,6 +49,12 @@ struct WsoftWeighingMeta {
 // out is too small.
 bool wsoft_weighing_json(const TradeWeight &w, const WsoftWeighingMeta &meta, char *out, size_t size);
 
+// wsoft_weighing_json refuses a text with a double quote, a backslash or a byte below 0x20, and a
+// weighing it refuses is lost (lib/wsoft_esp hub.cpp drops it). A name from a person (a packer's
+// name on the Hub may hold any character) goes through this first: " becomes ', \ becomes / and a
+// byte below 0x20 a space. In place. A text that is already safe stays byte for byte; null is left.
+void wsoft_make_weighing_safe(char *text);
+
 // The alarm test switch (WSoftSettingsData.alarm_test_save, OFF by default). alarm = the
 // junction box reports a blocking alarm (allowed alarms are already left out). The switch lets
 // a save through that alarm only while Approval is OFF; with Approval ON it does nothing.

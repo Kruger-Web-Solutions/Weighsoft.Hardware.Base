@@ -91,12 +91,16 @@ static volatile bool clock_from_hub = false;
 static volatile int last_status = 0;
 static volatile uint32_t last_heartbeat_ms = 0;
 // Set when the pairing changes (the board then restarts). The applied command id belongs to
-// the old pairing: it is removed, and the Hub task stops writing it.
+// the old pairing: it is removed, and the Hub task stops writing it. So do the old Hub's pack
+// sizes and packer (packing_forget), or the board could stay in auto pack mode for good.
 static volatile bool pairing_changed = false;
 
+// store is open on "hub". packing_forget() uses its own handle and lock (no other lock is held
+// here: the USB lines and the web task call this).
 static void forget_commands_applied(Preferences &store) {
   pairing_changed = true;  // first, so a Hub task write after the remove below removes it too
   store.remove("cmd");
+  packing_forget();
 }
 
 #endif
@@ -340,6 +344,10 @@ void hub_handle_serial(Stream &port) {
       prefs.begin("hub", false);
       prefs.clear();
       prefs.end();
+#ifdef WSOFT_ON_BASE
+      // No pairing now: the old Hub's pack sizes and packer go too (no Hub would ever replace them).
+      packing_forget();
+#endif
       port.println("HUB_OK cleared, restarting");
       port.flush();
       delay(200);
@@ -476,6 +484,9 @@ static void send_weighings() {
     meta.tare_value = tare_value;
     meta.hilo = &hilo;
     meta.packer_id = packer_code[0] ? packer_code : nullptr;
+    // Made safe when it was stamped (packers_active_meta, packing.cpp). A weighing saved before
+    // that, still waiting in flash, may hold a raw roster name: made safe here too, or it is lost.
+    wsoft_make_weighing_safe(packer_name);
     meta.packer_name = packer_name[0] ? packer_name : nullptr;
     meta.bag_batch_id = bag_batch_id[0] ? bag_batch_id : nullptr;
     char body[1024];
@@ -671,7 +682,9 @@ static void pull_hilo() {
 // About once a minute the board posts {} to POST /api/v1/ingest/packing. The Hub answers with this
 // scale's pack sizes, auto switch, steady time and packer, signed under scale-models-hub-packing-v1.
 // An answer that does not check out changes nothing; packing.cpp keeps the last good one in flash.
-// A Hub without the route answers 401 (its session catch-all), 403 or 404: asked again in 10 min.
+// An older Hub without the route answers 403 MISSING_REQUEST_HEADER (its session catch-all wants a
+// header the board does not send); 401 and 404 are handled the same, for other Hub shapes. All
+// three: asked again in 10 min.
 static void pull_packing() {
   char request[WSOFT_PACKING_REQUEST_MAX];
   if (!packing_request(request, sizeof request)) {
@@ -695,6 +708,9 @@ static void pull_packing() {
     packing_failed(status);
     return;
   }
+  // The pairing changed while this pull was out: the answer is the old Hub's. Not kept, like the
+  // command id (save_commands_applied). packing_take() refuses it too once packing_forget() ran.
+  if (pairing_changed) return;
   packing_take(*cfg_p);
 }
 

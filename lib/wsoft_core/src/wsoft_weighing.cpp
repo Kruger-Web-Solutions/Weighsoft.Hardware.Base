@@ -45,6 +45,16 @@ static bool safe_text(const char *s) {
   return true;
 }
 
+// Swaps exactly what safe_text refuses.
+void wsoft_make_weighing_safe(char *text) {
+  if (text == nullptr) return;
+  for (; *text; text++) {
+    if (*text == '"') *text = '\'';
+    else if (*text == '\\') *text = '/';
+    else if ((unsigned char)*text < 0x20) *text = ' ';
+  }
+}
+
 bool wsoft_weighing_json(const TradeWeight &w, const WsoftWeighingMeta &meta, char *out, size_t size) {
   if (!w.valid || w.value <= 0 || w.at < TRADE_CLOCK_VALID_AFTER) return false;
   if (!safe_text(meta.device_tag) || !safe_text(meta.source) || !safe_text(meta.station_model)) return false;

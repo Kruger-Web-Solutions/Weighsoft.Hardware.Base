@@ -33,6 +33,8 @@ WsoftSaveResult packers_save_hold();
 
 // Copies the active packer's code, name, and open batch_id when packers_required() and an
 // active packer is selected on the strip (else the Hub-assigned packer, when it is in the roster).
+// The name comes out safe to put in a weighing (wsoft_make_weighing_safe: ", \ and control
+// characters become ', / and a space), so a name with them never makes a weighing unsendable.
 bool packers_active_meta(char *code, size_t code_size, char *name, size_t name_size, char *batch_id,
                          size_t batch_size);
 

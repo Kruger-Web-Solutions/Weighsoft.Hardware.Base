@@ -122,6 +122,44 @@ void test_json_refuses_unsendable_weighings() {
   TEST_ASSERT_FALSE(wsoft_weighing_json(weight(1, 50, 0, 1, 1762520400), META, out, 40));  // too small
 }
 
+// A name comes from a person (a packer's name on the Hub may hold any character). The weighing
+// JSON refuses a text with ", \ or a control character, and a refused weighing is lost (the board
+// drops it). wsoft_make_weighing_safe swaps them for ', / and a space, in place.
+void test_names_are_made_safe_for_the_weighing() {
+  const char *raw[] = {"Thandi \"TJ\" Mokoena", "Back\\slash Ndlovu", "Tab\tInside"};
+  const char *safe[] = {"Thandi 'TJ' Mokoena", "Back/slash Ndlovu", "Tab Inside"};
+  char out[640];
+  for (int i = 0; i < 3; i++) {
+    WsoftWeighingMeta meta = META;
+    meta.packer_id = "P001";
+    meta.packer_name = raw[i];
+    // As it is: refused, so the weighing would be lost.
+    TEST_ASSERT_FALSE(wsoft_weighing_json(weight(7, 3120, 0, 1, 1762520400), meta, out, sizeof out));
+    char name[49];
+    snprintf(name, sizeof name, "%s", raw[i]);
+    wsoft_make_weighing_safe(name);
+    TEST_ASSERT_EQUAL_STRING(safe[i], name);
+    // Made safe: the weighing builds and carries the new name.
+    meta.packer_name = name;
+    TEST_ASSERT_TRUE(wsoft_weighing_json(weight(7, 3120, 0, 1, 1762520400), meta, out, sizeof out));
+    char want[80];
+    snprintf(want, sizeof want, ",\"packer_id\":\"P001\",\"packer_name\":\"%s\"}", safe[i]);
+    TEST_ASSERT_TRUE(strstr(out, want) != nullptr);
+  }
+  // Every byte below 0x20 becomes a space.
+  char control[] = "a\x01" "b\nc\x1f" "d\re";
+  wsoft_make_weighing_safe(control);
+  TEST_ASSERT_EQUAL_STRING("a b c d e", control);
+  // A name that is already safe stays byte for byte, UTF-8 and 0x7f too.
+  char kept[] = "Zo\xC3\xAB M\x7Fller O'Neil/2";
+  wsoft_make_weighing_safe(kept);
+  TEST_ASSERT_EQUAL_STRING("Zo\xC3\xAB M\x7Fller O'Neil/2", kept);
+  char empty[] = "";
+  wsoft_make_weighing_safe(empty);
+  TEST_ASSERT_EQUAL_STRING("", empty);
+  wsoft_make_weighing_safe(nullptr);  // nothing to change
+}
+
 // Feeds `count` readings 250 ms apart; returns how many weighings were saved.
 struct Bench {
   WsoftWeighingSaver saver{1};
@@ -610,6 +648,7 @@ int main(int, char **) {
   RUN_TEST(test_json_with_a_tare_sends_gross_tare_net_and_nt);
   RUN_TEST(test_json_carries_the_hi_lo_result_on_the_net_weight);
   RUN_TEST(test_json_refuses_unsendable_weighings);
+  RUN_TEST(test_names_are_made_safe_for_the_weighing);
   RUN_TEST(test_auto_save_once_per_settled_load);
   RUN_TEST(test_auto_save_counts_down_before_it_saves);
   RUN_TEST(test_auto_save_wait_defaults_to_three_seconds_and_is_clamped);

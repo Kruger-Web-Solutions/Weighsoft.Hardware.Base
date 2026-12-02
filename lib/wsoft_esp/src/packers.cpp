@@ -214,6 +214,9 @@ bool packers_active_meta(char *code, size_t code_size, char *name, size_t name_s
     }
   }
   portEXIT_CRITICAL(&lock);
+  // The roster keeps a name as the Hub sent it, and the Hub allows any character in a name. The
+  // weighing JSON refuses ", \ and control characters, and a weighing it refuses is lost.
+  if (ok && name && name_size > 0) wsoft_make_weighing_safe(name);
   return ok;
 }
 
@@ -608,15 +611,21 @@ void packers_ui_snapshot(bool *required_out, char *unit_out, size_t unit_size, W
 
   uint8_t sc = (uint8_t)(strip.count() > WSOFT_UI_STRIP_MAX ? WSOFT_UI_STRIP_MAX : strip.count());
   if (strip_count_out) *strip_count_out = sc;
+  // The strip marks only its own active packer: that mark is what offers SIGN OUT (the model's
+  // has_active_packer), and SIGN OUT acts on the strip's packer only.
+  const char *strip_active = strip.active();
+  // The picker marks the packer saves count for: the strip's, else the one the Hub set for this
+  // scale (the same choice as the save guard and the stamp), so "NO BAGS LEFT" -> picker shows
+  // whose bags ran out. Only what is shown changes: a tap still signs in exactly as before.
+  const char *counts_for = wsoft_packer_effective_code(strip, assigned);
   if (strip_out != nullptr) {
-    const char *active = strip.active();
     for (uint8_t i = 0; i < sc; i++) {
       const char *code = strip.slot_code(i);
       const WsoftPackerEntry *p = wsoft_packer_find(roster, code);
       strlcpy(strip_out[i].code, code, sizeof strip_out[i].code);
       strlcpy(strip_out[i].name, (p && p->name[0]) ? p->name : code, sizeof strip_out[i].name);
       strip_out[i].remaining = p ? p->remaining : 0;
-      strip_out[i].active = (active[0] != 0 && eq_ci(active, code));
+      strip_out[i].active = (strip_active[0] != 0 && eq_ci(strip_active, code));
     }
   }
 
@@ -635,7 +644,6 @@ void packers_ui_snapshot(bool *required_out, char *unit_out, size_t unit_size, W
   if (picker_out != nullptr && pages > 0) {
     uint8_t skip = (uint8_t)(pg * WSOFT_UI_PICKER_MAX);
     uint8_t seen = 0;
-    const char *active = strip.active();
     for (size_t i = 0; i < roster.count && i < WSOFT_PACKERS_MAX && pk < WSOFT_UI_PICKER_MAX; i++) {
       const WsoftPackerEntry &p = roster.packers[i];
       if (p.floor_manager) continue;
@@ -644,7 +652,7 @@ void packers_ui_snapshot(bool *required_out, char *unit_out, size_t unit_size, W
       strlcpy(picker_out[pk].name, p.name[0] ? p.name : p.code, sizeof picker_out[pk].name);
       picker_out[pk].remaining = p.remaining;
       picker_out[pk].signed_in = strip.contains(p.code);
-      picker_out[pk].active = (active[0] != 0 && eq_ci(active, p.code));
+      picker_out[pk].active = (counts_for[0] != 0 && eq_ci(counts_for, p.code));
       picker_out[pk].has_batch = p.has_batch;
       pk++;
     }

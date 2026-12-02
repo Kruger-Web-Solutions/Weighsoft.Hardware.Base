@@ -470,6 +470,59 @@ void test_weighing_json_unchanged_when_packer_fields_null_or_empty() {
                    nullptr);
 }
 
+// A packer's name on the Hub may hold any character, and the roster keeps it as the Hub sent it.
+// With bag tracking on, the board stamps the active packer's roster name on each weighing: the strip
+// packer, else the one the Hub assigned (lib/wsoft_esp packers_active_meta). The weighing JSON
+// refuses ", \ and control characters, and a refused weighing is lost (the board drops it). So the
+// board copies the name and makes it safe (wsoft_make_weighing_safe) before it stamps it.
+void test_roster_name_is_made_safe_before_it_goes_in_a_weighing() {
+  const char *body =
+      "{\"require_packer_bags\":true,\"pack_unit_label\":\"bags\",\"packers\":["
+      "{\"packer_id\":\"p-1\",\"code\":\"P001\",\"name\":\"Thandi \\\"TJ\\\" Mokoena\",\"floor_manager\":false,"
+      "\"pin_salt\":null,\"pin_sha256\":null,\"batch_id\":\"b-1\",\"issued\":100,\"remaining\":100,"
+      "\"signed_in_here\":false},"
+      "{\"packer_id\":\"p-2\",\"code\":\"P002\",\"name\":\"Sipho\\\\Ndlovu\\tJr\",\"floor_manager\":false,"
+      "\"pin_salt\":null,\"pin_sha256\":null,\"batch_id\":\"b-2\",\"issued\":100,\"remaining\":100,"
+      "\"signed_in_here\":false}],\"evicted_codes\":[]}";
+  WsoftPackerRoster roster;
+  TEST_ASSERT_TRUE(wsoft_packers_parse(body, strlen(body), &roster));
+  TEST_ASSERT_EQUAL_STRING("Thandi \"TJ\" Mokoena", roster.packers[0].name);  // as the Hub sent it
+  TEST_ASSERT_EQUAL_STRING("Sipho\\Ndlovu\tJr", roster.packers[1].name);
+
+  TradeWeight w;
+  w.valid = true;
+  w.seq = 7;
+  w.value = 1002;
+  w.decimals = 3;
+  w.unit = 1;
+  w.at = 1762520400;
+  WsoftWeighingMeta meta = {"6CC8404560F4", "rs232", "wsoft-s3-headless", false};
+  char out[640];
+  WsoftPackerStrip strip;  // a screenless scale: nobody on the strip, so the assigned P001 is stamped
+  const char *made_safe[2] = {"Thandi 'TJ' Mokoena", "Sipho/Ndlovu Jr"};
+  for (int round = 0; round < 2; round++) {
+    if (round == 1) TEST_ASSERT_TRUE(strip.sign_in("P002", 1000));  // a strip packer wins
+    const WsoftPackerEntry *p = wsoft_packer_find(roster, wsoft_packer_effective_code(strip, "P001"));
+    TEST_ASSERT_NOT_NULL(p);
+    meta.packer_id = p->code;
+    meta.packer_name = p->name;
+    meta.bag_batch_id = p->batch_id;
+    // The roster's name as it is: refused, so the weighing would be lost.
+    TEST_ASSERT_FALSE(wsoft_weighing_json(w, meta, out, sizeof out));
+    // As the board stamps it: copied, then made safe. The weighing builds and carries it.
+    char name[WSOFT_PACKER_NAME_MAX + 1];
+    snprintf(name, sizeof name, "%s", p->name);
+    wsoft_make_weighing_safe(name);
+    TEST_ASSERT_EQUAL_STRING(made_safe[round], name);
+    meta.packer_name = name;
+    TEST_ASSERT_TRUE(wsoft_weighing_json(w, meta, out, sizeof out));
+    char want[256];
+    snprintf(want, sizeof want, ",\"packer_id\":\"%s\",\"packer_name\":\"%s\",\"bag_batch_id\":\"%s\"}", p->code,
+             made_safe[round], p->batch_id);
+    TEST_ASSERT_TRUE(strstr(out, want) != nullptr);
+  }
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_frozen_fixture_pin_hash_and_all_three_signed_exchanges);
@@ -481,5 +534,6 @@ int main(int, char **) {
   RUN_TEST(test_assigned_packer_counts_bags_and_stops_at_zero);
   RUN_TEST(test_floor_manager_issue_and_handin);
   RUN_TEST(test_weighing_json_unchanged_when_packer_fields_null_or_empty);
+  RUN_TEST(test_roster_name_is_made_safe_before_it_goes_in_a_weighing);
   return UNITY_END();
 }

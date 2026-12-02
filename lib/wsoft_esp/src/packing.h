@@ -7,8 +7,13 @@
 // (products with their own limits), an auto switch, a steady time and the packer who works there.
 // The Hub task pulls them (POST /api/v1/ingest/packing, body {}, answer signed under
 // scale-models-hub-packing-v1) and hands a good answer over with packing_take(). The last good
-// answer is kept in flash (NVS namespace "packing"), so the scale keeps counting while the Hub is
-// away, and after a restart.
+// answer is kept in flash (NVS namespace "packing"), so the pack sizes stay in use while the Hub
+// is away, and after a restart. Saving still has its limits then: the board holds at most 32
+// unsent weighings (TradeQueue::CAPACITY; then FULL, and nothing saves until the Hub takes some),
+// and after a restart nothing saves until the clock is set again (NO_CLOCK): by internet time
+// (NTP), by the Hub's Date header, or by hand on the board's web page (only with NTP off). So a
+// restart while both the Hub and the internet are away stops saving.
+// A pairing change or USB HUB CLEAR forgets the pack sizes and the packer (packing_forget).
 //
 // Auto pack mode = auto on and at least one size. Then, for each reading, the screen task asks
 // packing_pick() for the size whose limits hold the net weight (else the nearest one, LOW or HIGH),
@@ -28,8 +33,8 @@ void packing_alloc();
 void packing_begin();
 
 // Hub task: time for a pull. Due at boot (once the Hub is online), 60 s after a good pull, 15 s
-// after a failed one, and 10 min after a 401, 403 or 404 (a Hub without pack sizes: an old Hub
-// answers an unknown ingest route through its session catch-all).
+// after a failed one, and 10 min after a 401, 403 or 404 (a Hub without pack sizes: an older Hub
+// answers 403 MISSING_REQUEST_HEADER through its session catch-all).
 bool packing_pull_due();
 // Hub task: the P1 request body for this pull ("{}").
 bool packing_request(char *out, size_t size);
@@ -39,6 +44,12 @@ void packing_take(const WsoftPackingConfig &fresh);
 // Hub task: a pull failed. status = the HTTP status of the answer (<= 0: no answer; 200: an
 // answer that did not check out). 401, 403 and 404 wait 10 min and are logged once each time.
 void packing_failed(int status);
+// Web or USB task (hub.cpp), when the pairing changes or is cleared: web save or Forget, USB HUB
+// SAVE with a code, USB HUB CLEAR. The board restarts right after. The old Hub's pack sizes, the
+// counts and the packer go, from RAM and from flash, so a board moved to another Hub, or run with
+// none, never stays in auto pack mode. A pull answered after this is not kept, until the restart.
+// Takes the flash lock: never call it inside a critical section.
+void packing_forget();
 
 // Screen task, once per reading. net is the net weight in the reading's decimals and unit
 // (1 kg, 2 t, 3 g). In auto pack mode: the size for this weight goes to *product_out and the

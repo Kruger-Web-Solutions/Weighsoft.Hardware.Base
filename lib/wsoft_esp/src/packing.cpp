@@ -12,9 +12,10 @@
 
 static const uint32_t PULL_MS = 60000;
 static const uint32_t RETRY_MS = 15000;
-// A Hub without this route answers 401 (its session catch-all), 403 or 404. Asking every 15 s
-// would fill the log and use the Hub's shared ingest budget: ask again much later, like the
-// Control room push after a 404 (WSOFT_SCREEN_OLD_HUB_MS).
+// An older Hub without this route answers 403 MISSING_REQUEST_HEADER (its session catch-all wants
+// a header the board does not send). 401 and 404 are treated the same, for other Hub shapes.
+// Asking every 15 s would fill the log and use the Hub's shared ingest budget: ask again much
+// later, like the Control room push after a 404 (WSOFT_SCREEN_OLD_HUB_MS).
 static const uint32_t OLD_HUB_MS = 600000;
 static const uint32_t STORED_VERSION = 1;
 
@@ -36,6 +37,9 @@ static uint32_t next_pull_ms = 0;  // 0: due at boot
 static uint32_t last_ok_ms = 0;
 static bool has_ok = false;
 static bool hub_has_packing = true;
+// Set by packing_forget(): the pairing changed, and the board restarts next. A pull that was
+// still out then is the old Hub's answer: it is never kept or written back to flash.
+static bool forgotten = false;
 
 // Flash writes take turns (only the Hub task writes today).
 static SemaphoreHandle_t flash_mutex = nullptr;
@@ -51,6 +55,15 @@ void packing_alloc() {
 static void save(const WsoftPackingConfig &cfg) {
   if (flash_mutex == nullptr) return;
   xSemaphoreTake(flash_mutex, portMAX_DELAY);
+  // packing_forget() sets forgotten before it takes the flash lock: whichever of the two goes
+  // first, flash ends up without the old Hub's sizes.
+  portENTER_CRITICAL(&lock);
+  bool gone = forgotten;
+  portEXIT_CRITICAL(&lock);
+  if (gone) {
+    xSemaphoreGive(flash_mutex);
+    return;
+  }
   Preferences store;
   bool ok = store.begin("packing", false);
   if (ok) {
@@ -81,6 +94,7 @@ void packing_begin() {
   }
   portENTER_CRITICAL(&lock);
   live_p->cfg = stored;
+  forgotten = false;  // a new start: nothing is forgotten yet
   portEXIT_CRITICAL(&lock);
   // The packer the Hub set, for the bag rules and the stamp (packers.cpp), until the first pull.
   packers_set_assigned(stored.has_packer ? stored.packer_code : "");
@@ -102,6 +116,10 @@ bool packing_request(char *out, size_t size) {
 void packing_take(const WsoftPackingConfig &fresh) {
   if (live_p == nullptr) return;
   portENTER_CRITICAL(&lock);
+  if (forgotten) {  // answered after the pairing changed: the old Hub's, never kept
+    portEXIT_CRITICAL(&lock);
+    return;
+  }
   bool changed = !wsoft_packing_same(live_p->cfg, fresh);
   if (changed) {
     // A size that stays (same code) keeps its count; a new one starts at 0.
@@ -126,6 +144,15 @@ void packing_take(const WsoftPackingConfig &fresh) {
   hub_has_packing = true;
   portEXIT_CRITICAL(&lock);
   packers_set_assigned(fresh.has_packer ? fresh.packer_code : "");
+  // packing_forget() may have run on another task since the lock above. Its "nobody" must stand,
+  // and save() does not write (it looks again under the flash lock).
+  portENTER_CRITICAL(&lock);
+  bool gone = forgotten;
+  portEXIT_CRITICAL(&lock);
+  if (gone) {
+    packers_set_assigned("");
+    return;
+  }
   if (!changed) return;
   // Flash is written only when something changed (a pull a minute must not wear it out).
   save(fresh);
@@ -141,6 +168,34 @@ void packing_failed(int status) {
   portEXIT_CRITICAL(&lock);
   // Once per wait; the pack sizes the board already holds stay in use.
   if (old_hub) WSOFT_LOG.printf("HUB packing not on this Hub (status=%d), retry in 10 min\n", status);
+}
+
+void packing_forget() {
+  // RAM first, under the lock. forgotten is set before the flash lock is taken (see save()).
+  portENTER_CRITICAL(&lock);
+  forgotten = true;
+  if (live_p != nullptr) {
+    wsoft_packing_clear(&live_p->cfg);  // auto off, no sizes, no packer
+    memset(live_p->counts, 0, sizeof live_p->counts);
+    live_p->has_pick = false;
+  }
+  has_ok = false;  // what the page shows is no longer from a pull
+  portEXIT_CRITICAL(&lock);
+  packers_set_assigned("");
+  // Flash under the same lock as save(), never inside the spinlock. A read-only look first: on a
+  // board that never had pack sizes there is nothing to clear (and no empty namespace is made).
+  // clear() removes every key, so the next boot finds no "ver" and starts with nothing set.
+  if (flash_mutex != nullptr) xSemaphoreTake(flash_mutex, portMAX_DELAY);
+  bool ok = true;
+  Preferences store;
+  if (store.begin("packing", true)) {
+    store.end();
+    ok = store.begin("packing", false) && store.clear();
+    store.end();
+  }
+  if (flash_mutex != nullptr) xSemaphoreGive(flash_mutex);
+  WSOFT_LOG.println(ok ? "PACKING pairing changed: pack sizes and packer cleared"
+                       : "PACKING pairing changed: pack sizes cleared, but the flash clear failed");
 }
 
 bool packing_pick(int32_t net, int decimals, int unit, WsoftHiloProduct *product_out, uint32_t *steady_ms_out) {
