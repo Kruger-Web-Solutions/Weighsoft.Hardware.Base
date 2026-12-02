@@ -742,7 +742,14 @@ static void pull_packers() {
     packers_failed();
     return;
   }
-  packers_take(roster);
+  // A packer signed out on this scale whom the Hub still has signed in here (the sign-out was lost
+  // in a restart before it was sent): asked again. Until the Hub agrees the board does not believe it.
+  char resend[WSOFT_PACKER_STRIP_MAX][WSOFT_PACKER_CODE_MAX + 1];
+  size_t resend_count = packers_take(roster, resend, WSOFT_PACKER_STRIP_MAX);
+  for (size_t i = 0; i < resend_count; i++) {
+    WSOFT_LOG.printf("PACKERS %s signed out here, the Hub still has them signed in here: asked again\n", resend[i]);
+    hub_packer_auth_start(resend[i], nullptr, "sign_out", true);
+  }
 }
 
 static void push_bag_events() {
@@ -811,12 +818,10 @@ uint32_t hub_packer_auth_start(const char *code, const char *pin, const char *ac
   memset(req, 0, sizeof req);
   if (!valid) return 0;
 
-  if (!configured || ota_busy || WiFi.status() != WL_CONNECTED || state != HUB_ONLINE ||
-      time(nullptr) < CLOCK_VALID_AFTER || hub_task_handle == nullptr) {
-    return 0;
-  }
-
-  if (fire_and_forget && strcmp(action, "sign_out") == 0) {
+  // A sign-out is queued even while the Hub cannot be reached (no Wi-Fi, Hub away, no clock, an
+  // upload): the Hub task sends it once it can, before the next packers pull (that pull waits for
+  // it), so the Hub never puts back a packer who signed out on this scale (Hub ADR 0012).
+  if (fire_and_forget && strcmp(action, "sign_out") == 0 && configured && hub_task_handle != nullptr) {
     bool queued = false;
     portENTER_CRITICAL(&auth_lock);
     size_t existing = sign_out_count;
@@ -840,6 +845,11 @@ uint32_t hub_packer_auth_start(const char *code, const char *pin, const char *ac
     portEXIT_CRITICAL(&auth_lock);
     if (queued) xTaskNotifyGive(hub_task_handle);
     return queued ? 1U : 0U;
+  }
+
+  if (!configured || ota_busy || WiFi.status() != WL_CONNECTED || state != HUB_ONLINE ||
+      time(nullptr) < CLOCK_VALID_AFTER || hub_task_handle == nullptr) {
+    return 0;
   }
 
   uint32_t job_id = 0;

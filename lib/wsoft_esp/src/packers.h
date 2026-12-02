@@ -14,7 +14,8 @@
 #include <wsoft_ui_paint.h>
 #include <wsoft_weighing.h>
 
-// Makes the roster and outbox on the heap (once). packers_begin() calls it; nothing reads them earlier.
+// Makes the roster, the outbox and the remembered sign-ins on the heap (once). packers_begin() calls
+// it; nothing reads them earlier.
 void packers_alloc();
 void packers_begin();
 
@@ -22,9 +23,13 @@ void packers_begin();
 bool packers_required();
 
 // The packer the Hub set for this scale (Hub ADR 0012, "Who packs here"; "" or null = nobody),
-// from packing.cpp. While bag tracking is on and nobody is active on the strip, it is the active
-// packer for the save guard, the stamp and the bag count below (a strip packer always wins).
-// Nobody set: everything here works exactly as before.
+// from packing.cpp. While bag tracking is on and nobody is signed in on this scale, it is the
+// active packer for the save guard, the stamp and the bag count below. A packer signed in here
+// always wins, also one the strip dropped after a break or a restart, and one checked offline
+// (the board remembers its own sign-ins: WsoftPackerLocal, kept in flash); while such a packer is
+// signed in but none is selected, the save waits (NEED_PACKER). With a packer set, the strip also
+// shows the remembered ones again (at a pull, and when the packer is set), and PACKER USE puts one
+// the strip dropped back. Nobody set: everything here works exactly as before.
 void packers_set_assigned(const char *code);
 
 // Save guard for weighings_update(): returns WSOFT_SAVE_NONE whenever !packers_required()
@@ -54,8 +59,13 @@ WsoftPackerPinResult packers_verify_manager_pin(const char *pin, uint32_t now_ms
                                                 size_t actor_name_size);
 bool packers_single_manager_code(char *code_out, size_t code_size);
 void packers_apply_auth(const WsoftPackerAuthReply &reply);
+// Selects a packer on the strip. With a packer set by the Hub for this scale, also one the strip
+// dropped who is still signed in here (wsoft_packer_signed_in_here): put back and selected.
 bool packers_select(const char *code);
 bool packers_select(const char *code, uint32_t now_ms);
+// Signs a packer out on this scale (strip SIGN OUT, USB PACKER OUT): off the strip, no longer
+// signed in here, and remembered as signed out until a pull shows the Hub agrees (the caller
+// also queues the sign-out for the Hub, which sends it once the Hub can be reached).
 bool packers_sign_out(const char *code);
 void packers_tick(uint32_t now_ms);
 
@@ -84,7 +94,14 @@ WsoftBagEventError packers_floor_handin(const char *event_id, const char *actor_
 // Hub task sync hooks.
 bool packers_pull_due();
 bool packers_request(char *out, size_t size);
-void packers_take(const WsoftPackerRoster &fresh);
+// A good pull. fresh is changed first: a packer signed out here whom the Hub still has signed in
+// here loses that mark (wsoft_packer_local_take), and their code is copied to resend (up to
+// resend_max, may be null). Returns how many: the caller asks the Hub to sign them out again.
+size_t packers_take(WsoftPackerRoster &fresh, char (*resend)[WSOFT_PACKER_CODE_MAX + 1] = nullptr,
+                    size_t resend_max = 0);
+// The pairing changed (packing_forget): the remembered sign-ins and sign-outs belong to the old
+// Hub, so they go (RAM and flash).
+void packers_forget_local();
 void packers_failed();
 
 bool packers_bag_events_due();

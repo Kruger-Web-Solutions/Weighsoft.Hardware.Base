@@ -16,13 +16,14 @@ export const STEADY_HELP = 'How long the weight must stand still before it count
 
 /**
  * After a packer the Hub set. The board stamps that packer on every save, auto on or off (lib/wsoft_esp
- * weighings.cpp); with bag tracking on, packers signed in on the screen's strip come first (packers.cpp): one of
- * them must be selected, and the Hub's packer counts only while nobody is signed in there.
+ * weighings.cpp); with bag tracking on, packers signed in on this scale come first (packers.cpp: on the screen or
+ * over USB, remembered through a break and a restart): one of them must be selected, and the Hub's packer counts
+ * only while nobody is signed in here.
  */
 export const PACKER_HELP =
   'The scale puts this packer on every weighing it saves, also with auto pack sizes off. ' +
-  'With bag tracking on, packers signed in on the scale\'s screen come first: the one picked there gets the packs, ' +
-  'and with none picked the scale waits for a tap';
+  'With bag tracking on, packers signed in on this scale (screen or USB) come first, also after a break or a ' +
+  'restart: the one picked gets the packs, and with none picked the scale waits for a tap';
 
 /** The board fetches once a minute; after 3 minutes without a fetch the page says it uses the last one. */
 export const FETCH_STALE_S = 180;

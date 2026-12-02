@@ -38,14 +38,18 @@ static SemaphoreHandle_t mgr_mutex = nullptr;
 // by a function-local static: its guard takes a lock, which hangs inside a spinlock). Never freed.
 static WsoftPackerRoster *live_roster_p = nullptr;
 static WsoftBagEventOutbox *live_outbox_p = nullptr;
+// The sign-ins and sign-outs this board remembers (Hub ADR 0012, about 0.5 KB; heap like the others).
+static WsoftPackerLocal *live_local_p = nullptr;
 #define roster (*live_roster_p)  // require_packer_bags defaults to false
 static WsoftPackerStrip strip;
 static WsoftPackerPinGuard pin_guard;
 #define outbox (*live_outbox_p)
+#define local_signins (*live_local_p)
 
 void packers_alloc() {
   if (live_roster_p == nullptr) live_roster_p = new WsoftPackerRoster();
   if (live_outbox_p == nullptr) live_outbox_p = new WsoftBagEventOutbox();
+  if (live_local_p == nullptr) live_local_p = new WsoftPackerLocal();
 }
 
 // Scratch copies, each used by one function only (same rules as the statics they were).
@@ -62,13 +66,19 @@ static uint32_t last_ok_ms = 0;
 // The packer the Hub set for this scale (Hub ADR 0012), "" = nobody. Under the lock.
 static char assigned[WSOFT_PACKER_CODE_MAX + 1] = "";
 
-static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails) {
+// The remembered sign-ins come back on the strip only while the Hub has set a packer for this
+// scale: they matter only then (they keep the Hub's packer from taking their packs), and with
+// nobody set the strip works exactly as before. Under the lock.
+static const WsoftPackerLocal *refill_local() { return assigned[0] != 0 ? &local_signins : nullptr; }
+
+static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails, bool with_local = false) {
   if (flash_mutex == nullptr) return;
   // Copies for this save only (the yellow board has no RAM to keep spares). No memory: the save
   // is skipped; the live state is unchanged and the next save writes it.
   std::unique_ptr<WsoftPackerRoster> roster_p(with_roster ? new (std::nothrow) WsoftPackerRoster() : nullptr);
   std::unique_ptr<WsoftBagEventOutbox> outbox_p(with_outbox ? new (std::nothrow) WsoftBagEventOutbox() : nullptr);
-  if ((with_roster && !roster_p) || (with_outbox && !outbox_p)) {
+  std::unique_ptr<WsoftPackerLocal> local_p(with_local ? new (std::nothrow) WsoftPackerLocal() : nullptr);
+  if ((with_roster && !roster_p) || (with_outbox && !outbox_p) || (with_local && !local_p)) {
     WSOFT_LOG.println("PACKERS save skipped: no memory");
     return;
   }
@@ -79,6 +89,7 @@ static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails) 
   if (with_roster) *roster_p = roster;
   if (with_outbox) *outbox_p = outbox;
   if (with_pin_fails) fails_copy = pin_guard.fails();
+  if (with_local) *local_p = local_signins;
   portEXIT_CRITICAL(&lock);
 
   Preferences store;
@@ -87,6 +98,8 @@ static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails) 
     if (with_roster) store.putBytes("roster", roster_p.get(), sizeof *roster_p);
     if (with_outbox) store.putBytes("outbox", outbox_p.get(), sizeof *outbox_p);
     if (with_pin_fails) store.putUInt("fails", fails_copy);
+    // A small key of its own (older firmware never reads it).
+    if (with_local) store.putBytes("local", local_p.get(), sizeof *local_p);
     store.end();
   }
   xSemaphoreGive(flash_mutex);
@@ -126,11 +139,14 @@ void packers_begin() {
   // Boot-only copies on the heap, handed back when packers_begin() returns.
   std::unique_ptr<WsoftPackerRoster> stored_roster_p(new WsoftPackerRoster());
   std::unique_ptr<WsoftBagEventOutbox> stored_outbox_p(new WsoftBagEventOutbox());
+  std::unique_ptr<WsoftPackerLocal> stored_local_p(new WsoftPackerLocal());
   WsoftPackerRoster &stored_roster = *stored_roster_p;
   WsoftBagEventOutbox &stored_outbox = *stored_outbox_p;
+  WsoftPackerLocal &stored_local = *stored_local_p;
   // In place: a temporary roster (about 10 KB) overflowed the loop task's stack at boot.
   wsoft_packer_roster_reset(&stored_roster);
   stored_outbox.clear();
+  wsoft_packer_local_clear(&stored_local);
   uint32_t stored_fails = 0;
 
   Preferences store;
@@ -149,20 +165,34 @@ void packers_begin() {
         }
       }
       stored_fails = store.getUInt("fails", 0);
+      // Raw bytes: used only while they still follow the rules (wsoft_packer_local_valid).
+      if (store.getBytesLength("local") == sizeof stored_local) {
+        if (store.getBytes("local", &stored_local, sizeof stored_local) != sizeof stored_local ||
+            !wsoft_packer_local_valid(stored_local)) {
+          wsoft_packer_local_clear(&stored_local);
+        }
+      }
     }
     store.end();
   }
+  // A packer signed out here is not signed in here, whatever the last pull said (a roster save
+  // can fail where the small "local" one worked). Only a pull can tell the Hub heard it.
+  wsoft_packer_local_mask(stored_local, &stored_roster);
 
   portENTER_CRITICAL(&lock);
   roster = stored_roster;
   outbox = stored_outbox;
+  local_signins = stored_local;
   pin_guard = WsoftPackerPinGuard(stored_fails, millis());
-  strip.sync_roster(roster, millis());
+  // The Hub's packer for this scale is not known yet (packing_begin() comes next): the remembered
+  // sign-ins come back on the strip when it is set (packers_set_assigned).
+  strip.sync_roster(roster, millis(), refill_local());
   portEXIT_CRITICAL(&lock);
 
-  WSOFT_LOG.printf("PACKERS required=%d count=%u unit=%s outbox=%u\n",
+  WSOFT_LOG.printf("PACKERS required=%d count=%u unit=%s outbox=%u here=%u out=%u\n",
                    stored_roster.require_packer_bags ? 1 : 0, (unsigned)stored_roster.count,
-                   stored_roster.pack_unit_label, (unsigned)stored_outbox.size());
+                   stored_roster.pack_unit_label, (unsigned)stored_outbox.size(),
+                   (unsigned)stored_local.here_count, (unsigned)stored_local.out_count);
 #ifdef ESP32
   nvs_stats_t nvs_st;
   if (nvs_get_stats(nullptr, &nvs_st) == ESP_OK) {
@@ -186,14 +216,18 @@ void packers_set_assigned(const char *code) {
   portENTER_CRITICAL(&lock);
   bool changed = strcmp(assigned, next) != 0;
   if (changed) strlcpy(assigned, next, sizeof assigned);
+  // A packer set now: the sign-ins this board remembers show on the strip again (not selected).
+  if (changed && next[0] != 0) strip.sync_roster(roster, millis(), refill_local());
   portEXIT_CRITICAL(&lock);
   if (changed) WSOFT_LOG.printf("PACKERS packer set by the Hub for this scale: %s\n", next[0] ? next : "nobody");
 }
 
 WsoftSaveResult packers_save_hold(char *packer_out, size_t packer_size) {
   portENTER_CRITICAL(&lock);
-  WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip, assigned);
-  if (packer_out != nullptr && packer_size > 0) strlcpy(packer_out, wsoft_packer_effective_code(roster, strip, assigned), packer_size);
+  WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip, assigned, &local_signins);
+  if (packer_out != nullptr && packer_size > 0) {
+    strlcpy(packer_out, wsoft_packer_effective_code(roster, strip, assigned, &local_signins), packer_size);
+  }
   portEXIT_CRITICAL(&lock);
   return hold;
 }
@@ -205,7 +239,8 @@ bool packers_active_meta(const char *packer, char *code, size_t code_size, char 
   // The packer the save guard judged. Else the strip's active packer, else the one the Hub set for
   // this scale: the guard's own choice (wsoft_packer_effective_code; with nobody set, the strip's
   // as before).
-  const char *active = packer != nullptr ? packer : wsoft_packer_effective_code(roster, strip, assigned);
+  const char *active =
+      packer != nullptr ? packer : wsoft_packer_effective_code(roster, strip, assigned, &local_signins);
   if (roster.require_packer_bags && active[0] != 0) {
     const WsoftPackerEntry *p = wsoft_packer_find(roster, active);
     if (p != nullptr) {
@@ -269,6 +304,7 @@ WsoftPackerPinResult packers_sign_in_offline(const char *code, const char *pin, 
   portEXIT_CRITICAL(&lock);
 
   bool pin_ok = (found && has_verifier && !locked_now) && wsoft_packer_pin_matches(salt, hash, pin);
+  bool local_changed = false;
 
   portENTER_CRITICAL(&lock);
   if (!found || !has_verifier) {
@@ -280,7 +316,11 @@ WsoftPackerPinResult packers_sign_in_offline(const char *code, const char *pin, 
     if (fresh != nullptr && fresh->has_verifier && memcmp(fresh->pin_salt, salt, sizeof salt) == 0 &&
         memcmp(fresh->pin_sha256, hash, sizeof hash) == 0) {
       pin_guard.right();
-      if (!fresh->floor_manager) strip.sign_in(fresh->code, now_ms);
+      if (!fresh->floor_manager) {
+        strip.sign_in(fresh->code, now_ms);
+        // The Hub never hears this one: the board remembers it (a break or a restart keeps it).
+        local_changed = wsoft_packer_local_signed_in(&local_signins, fresh->code);
+      }
       if (out_entry) *out_entry = *fresh;
       next_pull_ms = now_ms + AFTER_CHANGE_MS;
       result = WSOFT_PACKER_PIN_OK;
@@ -299,7 +339,8 @@ WsoftPackerPinResult packers_sign_in_offline(const char *code, const char *pin, 
   memset(hash, 0, sizeof hash);
 
   if (locked_s_out) *locked_s_out = locked_s;
-  if (next_fails != prev_fails) save_state(false, false, true);
+  bool fails_changed = next_fails != prev_fails;
+  if (fails_changed || local_changed) save_state(false, false, fails_changed, local_changed);
   return result;
 }
 
@@ -404,17 +445,15 @@ bool packers_single_manager_code(char *code_out, size_t code_size) {
   return true;
 }
 
+// A sign-in answer from the Hub (the screen, USB PACKER IN). Sign-outs are queued and sent by
+// hub.cpp, their answers not applied: packers_sign_out() already did everything on this board.
 void packers_apply_auth(const WsoftPackerAuthReply &reply) {
   uint32_t now = millis();
   bool roster_changed = false;
+  bool local_changed = false;
   portENTER_CRITICAL(&lock);
   if (reply.ok) {
-    if (strcmp(reply.action, "sign_out") == 0) {
-      strip.sign_out(reply.code);
-      // No longer signed in here: the Hub's packer can count again (wsoft_packer_anyone_here).
-      if (wsoft_packer_mark_signed_out(&roster, reply.code)) roster_changed = true;
-      next_pull_ms = now + AFTER_CHANGE_MS;
-    } else if (strcmp(reply.action, "sign_in") == 0) {
+    if (strcmp(reply.action, "sign_in") == 0) {
       WsoftPackerEntry *entry = wsoft_packer_find_mut(&roster, reply.code);
       if (entry != nullptr) {
         strlcpy(entry->packer_id, reply.packer_id, sizeof entry->packer_id);
@@ -427,17 +466,26 @@ void packers_apply_auth(const WsoftPackerAuthReply &reply) {
         entry->signed_in_here = !reply.floor_manager;
         roster_changed = true;
       }
-      if (!reply.floor_manager) strip.sign_in(reply.code, now);
+      if (!reply.floor_manager) {
+        strip.sign_in(reply.code, now);
+        local_changed = wsoft_packer_local_signed_in(&local_signins, reply.code);
+      }
       next_pull_ms = now + AFTER_CHANGE_MS;
     }
   }
   portEXIT_CRITICAL(&lock);
-  if (roster_changed) save_state(true, false, false);
+  if (roster_changed || local_changed) save_state(roster_changed, false, false, local_changed);
 }
 
 bool packers_select(const char *code, uint32_t now_ms) {
   portENTER_CRITICAL(&lock);
   bool ok = strip.select_code(code, now_ms);
+  // Dropped by the strip (a break) but still signed in here: put back and selected, as the next
+  // pull or a restart would put them back. Only while the Hub has set a packer for this scale.
+  if (!ok && assigned[0] != 0 && wsoft_packer_signed_in_here(roster, &local_signins, code)) {
+    const WsoftPackerEntry *p = wsoft_packer_find(roster, code);
+    ok = p != nullptr && strip.sign_in(p->code, now_ms);
+  }
   portEXIT_CRITICAL(&lock);
   return ok;
 }
@@ -449,12 +497,15 @@ bool packers_select(const char *code) {
 bool packers_sign_out(const char *code) {
   portENTER_CRITICAL(&lock);
   bool ok = strip.sign_out(code);
-  // Signed out here (strip or USB PACKER OUT; the Hub is told next): not signed in here any more,
-  // also while the Hub cannot be reached. The next pull is the truth again.
+  // Signed out here (strip or USB PACKER OUT): not signed in here any more, at once, also while
+  // the Hub cannot be reached. The caller queues the sign-out for the Hub (sent once it can be
+  // reached); until a pull shows the Hub heard it, its old "signed in here" is not believed
+  // (local out), so neither the Hub coming back nor a restart puts the packer back.
   bool roster_changed = wsoft_packer_mark_signed_out(&roster, code);
-  if (ok || roster_changed) next_pull_ms = millis() + AFTER_CHANGE_MS;
+  bool local_changed = wsoft_packer_local_signed_out(&local_signins, roster, code);
+  if (ok || roster_changed || local_changed) next_pull_ms = millis() + AFTER_CHANGE_MS;
   portEXIT_CRITICAL(&lock);
-  if (roster_changed) save_state(true, false, false);
+  if (roster_changed || local_changed) save_state(roster_changed, false, false, local_changed);
   return ok;
 }
 
@@ -498,26 +549,40 @@ bool packers_pull_due() {
 
 bool packers_request(char *out, size_t size) {
   portENTER_CRITICAL(&lock);
-  bool ok = wsoft_packers_request(strip, out, size);
+  bool ok = wsoft_packers_request(strip, out, size, &local_signins);
   portEXIT_CRITICAL(&lock);
   return ok;
 }
 
-void packers_take(const WsoftPackerRoster &fresh) {
+size_t packers_take(WsoftPackerRoster &fresh, char (*resend)[WSOFT_PACKER_CODE_MAX + 1], size_t resend_max) {
   uint32_t now = millis();
   bool changed = false;
+  size_t resend_count = 0;
   portENTER_CRITICAL(&lock);
+  // First the remembered sign-ins and sign-outs. fresh changes too, before it is compared: a mark
+  // the board does not believe must not rewrite the roster in flash at every pull.
+  bool local_changed = wsoft_packer_local_take(&local_signins, &fresh, resend, resend_max, &resend_count);
   changed = !roster_equal(roster, fresh);
   roster = fresh;
-  strip.sync_roster(roster, now);
+  strip.sync_roster(roster, now, refill_local());
   next_pull_ms = now + PULL_MS;
   last_ok_ms = now;
   portEXIT_CRITICAL(&lock);
+  if (changed || local_changed) save_state(changed, false, false, local_changed);
   if (changed) {
-    save_state(true, false, false);
     WSOFT_LOG.printf("PACKERS synced required=%d count=%u unit=%s\n",
                      fresh.require_packer_bags ? 1 : 0, (unsigned)fresh.count, fresh.pack_unit_label);
   }
+  return resend_count;
+}
+
+void packers_forget_local() {
+  if (live_local_p == nullptr) return;
+  portENTER_CRITICAL(&lock);
+  bool had = local_signins.here_count > 0 || local_signins.out_count > 0;
+  wsoft_packer_local_clear(&local_signins);
+  portEXIT_CRITICAL(&lock);
+  if (had) save_state(false, false, false, true);
 }
 
 void packers_failed() {
@@ -623,10 +688,10 @@ void packers_ui_snapshot(bool *required_out, char *unit_out, size_t unit_size, W
   // has_active_packer), and SIGN OUT acts on the strip's packer only.
   const char *strip_active = strip.active();
   // The picker marks the packer saves count for: the strip's selected one, else (nobody signed in
-  // on the strip) the one the Hub set for this scale; the same choice as the save guard and the
+  // on this scale) the one the Hub set for this scale; the same choice as the save guard and the
   // stamp. So "NO BAGS LEFT" -> picker marks whose bags ran out (on its page: 6 a page). Only what
   // is shown changes: a tap still signs in exactly as before.
-  const char *counts_for = wsoft_packer_effective_code(roster, strip, assigned);
+  const char *counts_for = wsoft_packer_effective_code(roster, strip, assigned, &local_signins);
   if (strip_out != nullptr) {
     for (uint8_t i = 0; i < sc; i++) {
       const char *code = strip.slot_code(i);

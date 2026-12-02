@@ -126,6 +126,8 @@ void wsoft_packer_roster_reset(WsoftPackerRoster *roster);
 const WsoftPackerEntry *wsoft_packer_find(const WsoftPackerRoster &roster, const char *code);
 WsoftPackerEntry *wsoft_packer_find_mut(WsoftPackerRoster *roster, const char *code);
 
+struct WsoftPackerLocal;  // below: the sign-ins this board remembers (Hub ADR 0012)
+
 // Shared-scale signed-in name strip (up to 8 slots, 1-tap select, idle timeout, eviction).
 struct WsoftPackerStripSlot {
   char code[WSOFT_PACKER_CODE_MAX + 1] = "";
@@ -144,7 +146,9 @@ class WsoftPackerStrip {
   // Removes any evicted codes from the strip (and clears active if evicted). Returns count removed.
   size_t apply_evicted(const char evicted_codes[][WSOFT_PACKER_CODE_MAX + 1], size_t evicted_count);
   // Applies evicted_codes, drops codes missing from roster, and adds signed_in_here entries if room.
-  size_t sync_roster(const WsoftPackerRoster &roster, uint32_t now_ms);
+  // With local: then also the packers this board remembers as signed in here (local->here, in the
+  // roster, not floor managers), if room. Added ones are never selected.
+  size_t sync_roster(const WsoftPackerRoster &roster, uint32_t now_ms, const WsoftPackerLocal *local = nullptr);
   // Logs out slots idle for >= idle_timeout_ms (0 = disabled). Returns count removed.
   size_t expire_idle(uint32_t now_ms, uint32_t idle_timeout_ms);
 
@@ -162,26 +166,79 @@ class WsoftPackerStrip {
   char active_code_[WSOFT_PACKER_CODE_MAX + 1] = "";
 };
 
+// The sign-ins this board remembers (Hub ADR 0012). The strip forgets a packer after the idle time
+// and at a restart, and the Hub knows only the sign-ins it answered (not one checked offline with
+// the PIN on the board). With a packer set by the Hub for this scale, that gap would hand a
+// signed-in packer's packs to the Hub's packer. So the board keeps two short lists, in flash (the
+// W-Soft glue: NVS "packers", key "local"):
+//   here  every packer signed in on this board (screen or USB, the Hub answering or not), until a
+//         sign-out on this board, or a pull says they are gone: signed in on another scale, not
+//         active, or no longer in the list (evicted_codes, or missing from the roster).
+//   out   sign-outs made on this board the Hub may not have heard yet (made while it was away, or
+//         lost in a restart). While a code is in it, the Hub's signed_in_here for that packer is
+//         not believed, and the board asks the Hub again to sign them out; a pull that no longer
+//         has them signed in here takes the code off.
+// Floor managers are in neither (they never sign in on the strip). Plain data with no pointers,
+// kept in flash as raw bytes: check a stored copy with wsoft_packer_local_valid before using it.
+struct WsoftPackerLocal {
+  uint8_t here_count = 0;
+  char here[WSOFT_PACKER_STRIP_MAX][WSOFT_PACKER_CODE_MAX + 1] = {};
+  uint8_t out_count = 0;
+  char out[WSOFT_PACKER_STRIP_MAX][WSOFT_PACKER_CODE_MAX + 1] = {};
+};
+
+// Both lists empty.
+void wsoft_packer_local_clear(WsoftPackerLocal *local);
+// True when local could have come from these functions: counts 0..8, every code ends inside its
+// buffer and is a valid packer code. For a copy read back from flash.
+bool wsoft_packer_local_valid(const WsoftPackerLocal &local);
+bool wsoft_packer_local_has_here(const WsoftPackerLocal &local, const char *code);
+bool wsoft_packer_local_has_out(const WsoftPackerLocal &local, const char *code);
+// A packer signed in on this board (not a floor manager; the caller checks): into here (when not
+// there yet and there is room: with 8 remembered, anyone_here is true anyway), and out of out.
+// True when local changed.
+bool wsoft_packer_local_signed_in(WsoftPackerLocal *local, const char *code);
+// A packer signed out on this board: out of here, and into out when the roster has them (not a
+// floor manager): the Hub may still have them signed in here. A full out drops its oldest code.
+// True when local changed.
+bool wsoft_packer_local_signed_out(WsoftPackerLocal *local, const WsoftPackerRoster &roster, const char *code);
+// At boot, on the roster kept in flash: no packer in out is marked signed in here (their mark is
+// taken off), whatever the last pull said. out itself is not changed (only a pull can confirm).
+void wsoft_packer_local_mask(const WsoftPackerLocal &local, WsoftPackerRoster *roster);
+// A fresh pull, before it becomes the roster. here: a code the Hub evicted, or missing from the
+// roster, or now a floor manager, is dropped. out: a code the Hub still marks signed_in_here gets
+// its mark taken off in *fresh and is copied to resend (up to resend_max, may be null: the caller
+// asks the Hub to sign it out again); any other code is dropped (the Hub agrees). *resend_count is
+// how many were copied. True when local changed.
+bool wsoft_packer_local_take(WsoftPackerLocal *local, WsoftPackerRoster *fresh,
+                             char (*resend)[WSOFT_PACKER_CODE_MAX + 1], size_t resend_max, size_t *resend_count);
+// True when code is a packer in the roster (not a floor manager) still signed in on this scale:
+// marked signed_in_here by the Hub (and not signed out here since), or in local->here.
+bool wsoft_packer_signed_in_here(const WsoftPackerRoster &roster, const WsoftPackerLocal *local, const char *code);
+
 // Count & block rules (when require_packer_bags == true).
 // Returns WSOFT_SAVE_NONE when require_packer_bags is false or the active packer has remaining > 0.
 // assigned = the packer the Hub set for this scale (Hub ADR 0012, auto pack sizes), or null/"".
 // It counts as the active packer only while nobody is signed in on this scale (a packer signed in
 // here always wins; signed in but none selected -> NEED_PACKER, as before), under the same rules:
-// not in the roster -> NEED_PACKER, 0 remaining -> NO_BAGS.
+// not in the roster -> NEED_PACKER, 0 remaining -> NO_BAGS. local: the sign-ins this board
+// remembers (null = none).
 WsoftSaveResult wsoft_packer_save_hold(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
-                                       const char *assigned = nullptr);
+                                       const char *assigned = nullptr, const WsoftPackerLocal *local = nullptr);
 // True while a packer is signed in on this scale: on the strip, or (not a floor manager) marked
-// signed_in_here by the Hub. The strip drops a packer after the idle time, but the Hub keeps the
-// sign-in and the next pull puts them back: in between they still count as signed in here.
-bool wsoft_packer_anyone_here(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip);
+// signed_in_here by the Hub (and not in local->out), or remembered by this board (local->here, in
+// the roster, not a floor manager). The strip drops a packer after the idle time and at a restart,
+// but they are still signed in here until they sign out here or the Hub says they are gone.
+bool wsoft_packer_anyone_here(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
+                              const WsoftPackerLocal *local = nullptr);
 // The packer a save counts for under those rules: the strip's active packer; "" while a packer is
 // signed in on this scale but none is selected (wsoft_packer_anyone_here); else assigned when not
 // null or empty, else "". Never null.
 const char *wsoft_packer_effective_code(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
-                                        const char *assigned);
+                                        const char *assigned, const WsoftPackerLocal *local = nullptr);
 // After this board signs a packer out (strip or USB): the roster no longer marks them signed in
-// here, so the rule above does not wait for the next pull. The pull stays the truth after that.
-// True when a mark was taken off (the roster changed).
+// here, so the rule above does not wait for the next pull (wsoft_packer_local_signed_out keeps the
+// Hub's stale mark from coming back). True when a mark was taken off (the roster changed).
 bool wsoft_packer_mark_signed_out(WsoftPackerRoster *roster, const char *code);
 // True when a saved weighing counts against the batch: PASS, operator_override, or plain save without Hi-Lo.
 bool wsoft_packer_counts_save(const WsoftHiloStamp *hilo);
@@ -277,7 +334,10 @@ struct WsoftPackerAuthReply {
 };
 
 bool wsoft_packers_request(const char *const *signed_in_codes, size_t count, char *out, size_t size);
-bool wsoft_packers_request(const WsoftPackerStrip &strip, char *out, size_t size);
+// signed_in_codes = the strip's codes, then (with local) the remembered ones not on the strip, at
+// most 8 in all (the strip's first): the Hub then evicts any of them signed in elsewhere.
+bool wsoft_packers_request(const WsoftPackerStrip &strip, char *out, size_t size,
+                           const WsoftPackerLocal *local = nullptr);
 bool wsoft_packers_parse(const char *body, size_t length, WsoftPackerRoster *out);
 
 bool wsoft_packer_auth_sign_in_request(const char *code, const char *pin, char *out, size_t size);

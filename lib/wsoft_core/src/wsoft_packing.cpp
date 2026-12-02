@@ -228,9 +228,9 @@ bool wsoft_packing_same_pairing(const char *stored_key_id, const char *key_id) {
          strcmp(stored_key_id, key_id) == 0;
 }
 
-WsoftPackingBoot wsoft_packing_boot(bool has_version, bool copy_ok, const char *stored_key_id,
+WsoftPackingBoot wsoft_packing_boot(bool has_copy, bool copy_ok, const char *stored_key_id,
                                     const char *key_id) {
-  if (!has_version) return WSOFT_PACKING_BOOT_NOTHING;
+  if (!has_copy) return WSOFT_PACKING_BOOT_NOTHING;
   if (copy_ok && wsoft_packing_same_pairing(stored_key_id, key_id)) return WSOFT_PACKING_BOOT_USE;
   return WSOFT_PACKING_BOOT_CLEAR;
 }

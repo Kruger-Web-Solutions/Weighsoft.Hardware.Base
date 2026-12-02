@@ -367,10 +367,10 @@ void test_stored_sizes_belong_to_their_pairing() {
 }
 
 // The boot's choice for what flash holds (fresh-eyes check, round 3): a cleared namespace is
-// nothing (no clear, no log at every start), a write cut short is nothing, and only a whole copy
-// saved for this pairing is used.
+// nothing (no clear, no log at every start), and only a whole copy saved for this pairing is used
+// (round 4: one key, so a write that fails or is cut short leaves the last whole copy).
 void test_boot_uses_only_a_whole_copy_saved_for_this_pairing() {
-  // No version: never written, cleared (the namespace stays, empty), or cut short before "ver".
+  // No copy: never written, or cleared (the namespace stays, empty).
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_NOTHING, wsoft_packing_boot(false, false, "", KEY_ID));
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_NOTHING, wsoft_packing_boot(false, false, "", ""));
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_NOTHING, wsoft_packing_boot(false, true, KEY_ID, KEY_ID));
@@ -381,7 +381,7 @@ void test_boot_uses_only_a_whole_copy_saved_for_this_pairing() {
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, true, KEY_ID, ""));
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, true, "", KEY_ID));
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, true, KEY_ID, nullptr));
-  // Not whole (another build's version, a short or broken cfg): cleared, even with a matching key id.
+  // Not whole (another build's version or size, a broken copy): cleared, even with a matching key id.
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, false, KEY_ID, KEY_ID));
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, false, "", ""));
 }
