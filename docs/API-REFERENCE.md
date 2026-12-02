@@ -908,18 +908,28 @@ Pack sizes card shows this.
   the save waits for "Tap packer name" as before. The Hub's packer stands in only while nobody is signed in
   on this scale, so those saves no longer stop for "Tap packer name".
 - Signed in here stays true through a break and a restart: the board remembers every sign-in on this scale in
-  flash (NVS `packers`, key `local`, with the pairing key id it was written under: at a start with another
-  pairing, or none, the board forgets them, also when the wipe at the pairing change failed). It ends when the
-  packer signs out on this scale, or when a packers pull shows them signed in on another scale (or no longer an
-  active packer). So a packer who walks off without signing out stays signed in here (saves here wait for a tap)
-  until they sign in on another scale while that scale can reach the Hub. It remembers 8, as many as the strip
-  holds; a sign-in the strip takes is always remembered (with 8 remembered, the oldest one not on the strip is
-  forgotten to make room). A write of this list that fails (a full flash) is tried again at once, then 10 s later,
-  the wait doubling up to 10 minutes (not faster, to spare the flash), until one works. A packer the Hub makes a
-  floor manager leaves the strip at the next pull (floor managers never pack). With a packer set in "Who packs here",
-  the strip gets the remembered packers back (not selected) at each pull. A screenless scale has no strip to
-  tap: `PACKER USE <code>` puts a remembered packer back and selects them, and `PACKER OUT <code>` hands the
-  packs back to the Hub's packer.
+  flash (NVS `packers`, key `local`: a short form, a few dozen bytes for a few packers, with the pairing key id
+  it was written under; at a start with another pairing, or none, the board forgets them, also when the wipe at
+  the pairing change failed). It ends when the packer signs out on this scale, or when a pull of this scale
+  shows them signed in on another scale (the Hub says so only while that session is still open) or no longer an
+  active packer. So a packer who walks off without signing out stays signed in here (saves here wait for a tap)
+  until they sign out here, or this scale pulls while they are signed in on another scale. It remembers every
+  packer in the packer list: nobody is forgotten to make room, also when the 8-slot strip is full (round 6). A
+  write of this list that fails (a full flash) is tried again at once, then 10 s later, the wait doubling up to
+  10 minutes (not faster, to spare the flash), until one works. A packer the Hub makes a floor manager leaves
+  the strip at the next pull (floor managers never pack). With a packer set in "Who packs here", the strip gets
+  the remembered packers back (not selected) at each pull and when the packer is set. A screenless scale shows
+  its strip only in the copy of its screen on the Live page (a tap there is a tap on the scale); over USB,
+  `PACKER USE <code>` puts a remembered packer back and selects them (only while a packer is set in "Who packs
+  here"; with nobody set, `PACKER IN` again), and `PACKER OUT <code>` signs them out here (once nobody is
+  signed in here, the Hub's packer takes over).
+- Only a sign-out on this scale hands it to the Hub's packer. When a pull takes the last packer signed in here
+  away (signed in on another scale, or no longer an active packer) while a packer is set in "Who packs here",
+  saves wait for "Tap packer name" (on a screenless scale: in the Live page's copy of its screen, or `PACKER IN`
+  / `PACKER USE` over USB) until a packer signs in or is chosen here. That wait is kept in flash with the list (a restart keeps it) and stays when the Hub sets
+  another packer. The Hub never hears a sign-in the board checked offline, so an older session of that packer on
+  another scale would otherwise hand this scale's packs to the Hub's packer without anyone seeing it (round 6).
+  It logs `PACKERS the Hub took the last packer signed in here away: saves wait for a packer to sign in here`.
 - A sign-out on this scale (`PACKER OUT`, or SIGN OUT on the screen) counts at once, also while the Hub is away.
   The board sends it to the Hub as soon as it can, before it fetches the packer list again. Until a pull shows
   the Hub heard it, a Hub that still has that packer signed in here is not believed, and after a restart the
@@ -960,9 +970,12 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
   character in it is stamped as a single quote, a slash or a space). Anything else and the whole answer is
   refused; the board keeps what it had.
 - **Kept**: in NVS namespace `packing`, one key `cfg` that holds the version, the sizes and the pairing key id
-  the answer was signed for, written when it changed (or when the last write failed), so the sizes keep working
-  while the Hub is away. NVS replaces a key whole, so a write that fails (a full flash) or is cut short (power)
-  keeps the last whole copy, and a version, sizes and key id from two writes are never mixed. A pairing change
+  the answer was signed for, written when it changed, so the sizes keep working while the Hub is away. A write
+  that failed is tried again 1, 2, 4 ... pulls later (at most about an hour apart: on a full flash each try
+  erases a flash sector). A version, sizes and key id from two writes are never mixed. NVS writes the new value
+  before the old one goes, so a write cut short (power) keeps the last copy; one that fails on a full flash
+  usually does too, but ESP-IDF's clean-up after it can take the old copy with it, and the board then starts
+  with no pack sizes (never wrong ones) until its Hub answers a pull. A pairing change
   wipes it, the Hub's packer, the counts and the packers this board remembers as signed in or out here too:
   Connect or Disconnect on the board's Hub page, `HUB SAVE` with a pairing code over USB, or `HUB CLEAR` over
   USB. The board restarts with nothing set until its Hub answers a pull. At every start the board also checks
@@ -972,8 +985,9 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
 - **On the weighing**: no new keys. The size rides in the existing `hi_lo` block (`product_code` = the size's code,
   with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
   The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, the packer selected on
-  this scale wins (and with packers signed in here but none selected, the save waits for a tap, or
-  `PACKER USE` over USB); otherwise the Hub's packer is used, also with `auto` off. With bag tracking on, the
+  this scale wins (and with packers signed in here but none selected, or after a pull took the last one away,
+  the save waits for a tap, or `PACKER IN` / `PACKER USE` over USB); otherwise the Hub's packer is used, also
+  with `auto` off. With bag tracking on, the
   packer, their name and their open batch are taken in the same step as the bag check, so a pull that changes
   the packer list just before the weighing is stored never changes or drops the stamp, and the bag comes off
   the batch stamped on the weighing only (a batch the Hub swapped in meanwhile is not counted).

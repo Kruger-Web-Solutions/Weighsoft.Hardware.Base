@@ -32,15 +32,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a remembered packer back with `PACKER USE <code>`. A sign-out on this scale is now sent to the Hub
   even when it happened while the Hub was away (before, it was lost: a Hub ADR 0011 gap), and until
   the Hub has heard it, the Hub's "signed in here" for that packer is not believed. The remembered
-  sign-ins carry the pairing they were written under (a start with another pairing forgets them),
-  a sign-in the strip takes is always remembered (with 8, the oldest one off the strip makes room),
-  every sign-out the Hub has not heard is kept, and a failed write of them is tried again (at once,
-  then 10 s, doubling up to 10 minutes). With bag tracking on, the packer, name and batch are taken
+  sign-ins carry the pairing they were written under (a start with another pairing forgets them, and
+  so are the packer list's "signed in here" marks of another pairing), every sign-in on this scale is
+  remembered (nobody is forgotten to make room, also with the strip full), every sign-out the Hub has
+  not heard is kept, they are kept in a short form (a few dozen bytes instead of about 1.4 KB), and a
+  failed write of them is tried again (at once, then 10 s, doubling up to 10 minutes). Only a
+  sign-out on this scale hands it to the Hub's packer: when a pull takes the last packer signed in
+  here away (signed in on another scale, where the Hub may still have an older session of a sign-in
+  it never heard), saves wait for a packer to sign in here, also after a restart. With bag tracking on, the packer, name and batch are taken
   with the bag check, and the bag comes off the stamped batch only; a packer the Hub makes a floor
   manager leaves the strip. A Hub without
   pack sizes answers 403 and is asked again after 10 minutes. Pack sizes are kept as one flash value
   with the pairing key id they were signed for: a pairing change clears them, a start with another
-  pairing (or none) never uses them, and a failed or cut write keeps the last whole copy. A cut
+  pairing (or none) never uses them, and a failed write is tried again 1, 2, 4 ... pulls later (at most
+  about an hour apart). A write cut short keeps the last copy; on a full flash ESP-IDF can lose it,
+  and the board then starts with no pack sizes (never wrong ones) until the next pull. A failed
+  write of the packer list or the bag outbox is now logged once. A cut
   name (roster, products, packer) never ends in half a UTF-8 character. Host tests `test_wsoft_packing` (shared vector `hub-packing-v1`),
   `test_wsoft_weighing`, `test_wsoft_hilo`, `test_wsoft_packers`; web tests `packing.test.ts`,
   `WSoftPacking.test.tsx`. Docs: `docs/API-REFERENCE.md`, `docs/missions/2026-12-01-auto-pack-sizes.md`.

@@ -190,10 +190,11 @@ Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), 
   sign-out here is queued for the Hub even while it is away (before, an offline sign-out never reached the
   Hub, an ADR 0011 gap), and until a pull shows the Hub heard it, the Hub's "signed in here" is not
   believed; after a restart the board asks again. Pack sizes are one NVS value (version, sizes, key id),
-  so a failed or cut write keeps the last whole copy (round 3 dropped it). The Hub's sign-out answer is no
+  so a cut write keeps the last whole copy (round 3 dropped it; a failed one usually does too, not always:
+  see round 6). The Hub's sign-out answer is no
   longer applied (no caller ever passed one). Host tests 391 -> 396 (26 suites, plain and ASan + UBSan; 15
   of 15 mutants of the new rules caught). Glue harnesses: 111 + 79 checks, plus 12 + 24 restart and Hub-away
-  checks on the real `packers.cpp` (the first 12 red on `d97a33d`) and 50 flash checks on the real
+  checks on the real `packers.cpp` (the first harness red on `d97a33d`: 4 of its 12 checks fail there) and 50 flash checks on the real
   `packing.cpp` with a fake NVS (the failed-write case red first).
 - Round 5 (2 Dec, CodeRabbit on `0559ae6`, 7 findings, each reproduced red first): a packer the Hub makes a
   floor manager leaves the strip at the next pull; a sign-in the strip takes is always remembered (with 8
@@ -208,8 +209,38 @@ Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), 
   checks on the real `packers.cpp` (D, E, F and G red on `0559ae6`), 10 backoff checks (red on a fixed 10 s
   retry, which also never fired once `millis()` passed 2^31), and the older harnesses (111 + 79, 11 + 15
   checks) pass.
-- Not done: no flash or bench run on a real headless board (needs Rhyno's go). NVS room: the packer roster
-  (~9.9 KB on the S3, ~5 KB on the CYD), the bag outbox and the `local` (1386 B on the S3, 858 B on the CYD:
-  it now has room for every packer's sign-out) and pack sizes (732 B) values share the NVS
-  partition (20 KB on the S3 and CYD tables); check `NVS used=... free=...` in the boot log on the bench. Owner question 7 (should the
+- Round 6 (2 Dec, CodeRabbit on `501230d`, 4 follow-ups, and a fresh-eyes check; each reproduced red on
+  `501230d` first): a write of `local` that worked no longer clears "not saved" for a change counted while it
+  was being written (`local_gen`); every sign-in on this scale is remembered, room for the whole packer list,
+  nobody forgotten to make room (one on a break may not have signed out), and the pull names every packer
+  signed in here (request built on the heap); `local` is kept in a short form ("WL", version 2, the two
+  counts, a flags byte, the pairing, the codes: a few dozen bytes; the whole struct took 1,386 B on the S3);
+  the packer list in flash carries its pairing (`StoredRoster`), so another pairing's "signed in here" marks
+  are not used, and the remembered sign-outs and the strip are applied only once `packers_bind_pairing`
+  has checked the pairing (a list from older firmware is taken as this pairing's); the resend test checks
+  exactly which codes are asked again. Fresh-eyes check: a sign-in checked offline is never heard by the Hub,
+  so a pull evicts it when the Hub still has an older session of that packer on another scale, and with a
+  packer set in "Who packs here" those packs went to the Hub's packer without anyone seeing it (`master`
+  holds "Tap packer name" there). Now only a sign-out on this scale hands it to the Hub's packer: a pull that
+  takes the last packer signed in here away starts a hold (`WsoftPackerLocal::hold`, in flash with the lists)
+  until a packer signs in or is chosen here. A new packer set by the Hub, and the boot, only add to the strip
+  (`refill`), so a packer evicted at the last pull who signed in here again stays selected. A failed pack
+  sizes write is tried again 1, 2, 4 ... pulls apart (at most 64), not every minute (on a full flash each try
+  erases a sector); failed writes of the packer list and the bag outbox are logged once; the docs no longer
+  promise that a failed write keeps the old copy (ESP-IDF's clean-up after a failed write can take it: the
+  board then starts with no pack sizes, never wrong ones). The web help names `PACKER USE` for a screenless
+  board. Host tests 400 -> 403 (26 suites, plain and ASan + UBSan). Glue probes on the real `packers.cpp`
+  and `packing.cpp`: the race (D), the full strip and restart (B), two pairing cases (E) and the eviction
+  hold, each red on `501230d` and green now; the backoff (11 checks) and the older harness (79 checks) pass.
+- Not done: no flash or bench run on a real headless board (needs Rhyno's go). Owner question 7 (should the
   light show a held save?) is open. Known limit: the 1 kg trap.
+- NVS room (corrected in round 6; owner decision needed before bag tracking goes on, older than this work):
+  the S3 and CYD tables have a 20 KB NVS: 5 pages of 126 entries of 32 B, one page kept empty, so 504
+  entries. A value costs one entry per 32 B plus a header per chunk and an index entry, and a rewrite needs
+  room for the new copy before the old one goes. With bag tracking on, the tenants are already more than that:
+  the weighing ring (32 slots of 248 B, about 320 entries, never removed), the Hi-Lo list (3,672 B, about
+  117), the packer list (9,916 B on the S3, about 314; 4,972 B on the CYD, about 159) and the bag outbox
+  (8,324 B on the S3, about 265; 4,164 B on the CYD, about 133). This work adds `local` (now a few entries)
+  and the pack sizes (732 B, about 25). The boot log's `NVS ... free=` also counts the page NVS keeps empty,
+  so `free=126` already means nothing more fits. Options: a bigger NVS partition (a USB flash of the
+  partition table on every board), the big values in a short form, or the big values in LittleFS.
