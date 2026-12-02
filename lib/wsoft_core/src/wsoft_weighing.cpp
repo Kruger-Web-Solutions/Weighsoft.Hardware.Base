@@ -176,14 +176,17 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   // limits from the Hub): the new verdict replaces it at once, as today's auto save saved a load the
   // moment it turned PASS. A still period that restarted while the load did not move (a lost poll, a
   // short signal gap; the reading is back within the stable range of the waiting weight) is the
-  // waiting load's own again: it keeps its weight, time and stamp, and a hold since then cannot
-  // drop it.
+  // waiting load's own again: it keeps its weight, time and stamp. While the reading is the waiting
+  // load (within that range), nothing that holds the scale drops it: not a hold or an alarm that
+  // started since, and not one that stops a new verdict from replacing it. It is saved as it
+  // counted, unless the hold clears first and the new verdict replaces it.
   bool same_verdict = pending_state_ == WSOFT_HILO_PASS || hilo == pending_state_;
-  if (lift_off_ && has_pending_ && same_verdict && pending_since_ != unchanged_since_ && r.linked && r.fresh &&
-      r.decimals == pending_.decimals && r.unit == pending_.unit) {
+  bool same_load = false;
+  if (lift_off_ && has_pending_ && r.linked && r.fresh && r.decimals == pending_.decimals && r.unit == pending_.unit) {
     const int64_t off = (int64_t)r.value - (int64_t)pending_.value;
-    if (off <= range && off >= -range) pending_since_ = unchanged_since_;
+    same_load = off <= range && off >= -range;
   }
+  if (same_load && same_verdict) pending_since_ = unchanged_since_;
   // The still period of this reading already gave the pending load, with this verdict.
   bool qualified = lift_off_ && has_pending_ && pending_since_ == unchanged_since_ && same_verdict;
   // A load waits, and the load on the scale now is not a bag: the bag came off and a scoop or spill
@@ -210,7 +213,9 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   else if (queue_full) waiting_ = WSOFT_SAVE_FULL;
   else if (blocked == WSOFT_SAVE_BELOW_MIN) waiting_ = blocked;
   else if (qualified && pending_state_ == WSOFT_HILO_PASS) waiting_ = WSOFT_SAVE_LIFT;
-  else if (blocked == WSOFT_SAVE_NONE && outside) waiting_ = WSOFT_SAVE_OUT_OF_LIMITS;
+  // Lift-off mode: only a bag. An empty bag or scoop outside every size never counts (no miss), so
+  // it gets no "it counts as a miss" notice; the light still shows its zone.
+  else if (blocked == WSOFT_SAVE_NONE && outside && (bag || !lift_off_)) waiting_ = WSOFT_SAVE_OUT_OF_LIMITS;
   else if (moving_ && r.now_ms - moving_since_ >= WSOFT_MOVING_NOTICE_MS) waiting_ = WSOFT_SAVE_NOT_STABLE;
   else waiting_ = WSOFT_SAVE_NONE;
 
@@ -259,9 +264,10 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
         pending_since_ = unchanged_since_;
         pending_gen_++;
         if (waiting_ == WSOFT_SAVE_NONE && hilo == WSOFT_HILO_PASS) waiting_ = WSOFT_SAVE_LIFT;
-      } else if (blocked != WSOFT_SAVE_NOT_STABLE) {
-        // The bag on the scale now cannot be saved (not just "not steady yet"): an older weight
-        // never stands in for it. If the block clears while it is still on and still, it qualifies.
+      } else if (blocked != WSOFT_SAVE_NOT_STABLE && !same_load) {
+        // A newer steady weight (not the waiting load: outside its stable range) cannot be saved
+        // (not just "not steady yet"): an older weight never stands in for it. If the block clears
+        // while it is still on and still, it qualifies.
         has_pending_ = false;
       }
     }

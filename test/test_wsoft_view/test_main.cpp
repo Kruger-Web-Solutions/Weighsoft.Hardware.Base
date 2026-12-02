@@ -221,6 +221,11 @@ void test_notice_says_what_stops_a_save() {
   TEST_ASSERT_TRUE(has(view(s), "\"notice_level\":\"wait\""));
   s.save_waiting = WSOFT_SAVE_ALREADY;
   TEST_ASSERT_TRUE(has(view(s), "\"notice_level\":\"info\""));
+  s.save_waiting = WSOFT_SAVE_NO_BAGS;  // the status JSON names bags, in auto pack mode too
+  TEST_ASSERT_TRUE(has(view(s), "\"notice_title\":\"NO BAGS LEFT\""));
+  s.lift_off = true;
+  TEST_ASSERT_TRUE(has(view(s), "\"notice_title\":\"NO BAGS LEFT\""));
+  s.lift_off = false;
   s.save_waiting = WSOFT_SAVE_EMPTY;  // an empty scale is not a problem
   TEST_ASSERT_TRUE(has(view(s), "\"notice_code\":null"));
   s.valid = false;  // before the first poll: nothing

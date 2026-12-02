@@ -678,6 +678,7 @@ void test_save_notice_copy_keeps_title_buf_bound() {
 // size and under half its target is not a bag. As the board does, no live signal means no Hi-Lo state.
 // low and high are the size's limits as the Hub sets them (a test may change them; the target stays).
 // range is the RS485 card's stable range in digits (0: the old rule, the reading must not change).
+// decimals is the reading's number of decimals (0 unless a test changes it).
 struct Lift {
   WsoftWeighingSaver saver{1};
   uint32_t t = 0;
@@ -692,6 +693,7 @@ struct Lift {
   int32_t range = 0;
   int32_t low = 3000;
   int32_t high = 3200;
+  int decimals = 0;
 
   Lift() { saver.set_lift_off(true); }
 
@@ -701,8 +703,8 @@ struct Lift {
   bool bag(int32_t value) const { return state(value) == WSOFT_HILO_PASS || 2 * value >= 3100; }
 
   WsoftSaveResult step(int32_t value, bool tap) {
-    last = saver.update({true, linked, fresh, alarm, value, 0, 1, t, now, range, 0}, true, tap, full, &issued, hold,
-                        linked ? state(value) : WSOFT_HILO_NONE, bag(value));
+    last = saver.update({true, linked, fresh, alarm, value, decimals, 1, t, now, range, 0}, true, tap, full, &issued,
+                        hold, linked ? state(value) : WSOFT_HILO_NONE, bag(value));
     t += 250;
     return last;
   }
@@ -1265,10 +1267,148 @@ void test_lift_off_a_lost_poll_or_a_signal_gap_keeps_the_waiting_load() {
   TEST_ASSERT_TRUE(b.issued.at == steady_at);
 }
 
+// Rule A under a hold: a miss that waits is judged again when its Hi-Lo state changes, but a hold or
+// an alarm that started since stops the new verdict from replacing it. The bag has not moved (the
+// reading is within the stable range of the waiting weight), so it is still the bag that counted:
+// nothing drops it, and it is saved as it counted when it comes off. Once the hold clears with the
+// bag still on, the new verdict replaces it at once.
+void test_lift_off_a_miss_judged_again_under_a_hold_is_still_saved() {
+  for (int i = 0; i < 3; i++) {
+    Lift b;
+    b.range = 2;
+    b.feed(0, 4);
+    int64_t steady_at = b.now;
+    b.feed(2999, 16);  // a miss (LOW) waits
+    TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+    if (i == 0) b.hold = WSOFT_SAVE_NEED_PACKER;
+    else if (i == 1) b.hold = WSOFT_SAVE_NO_BAGS;
+    else b.alarm = true;
+    b.now += 30;
+    b.feed(3000, 1);  // one poll on the limit, inside the stable range: the bag did not move
+    b.feed(2999, 8);
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+    TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.step(0, false));  // lifted while it is still held
+    TEST_ASSERT_EQUAL(2999, b.issued.value);
+    TEST_ASSERT_TRUE(b.issued.at == steady_at);
+    TEST_ASSERT_EQUAL_UINT32(2, b.saver.next_seq());
+  }
+  Lift m;  // the Hub widens the size under a hold while a HIGH miss waits
+  m.feed(0, 4);
+  m.feed(3250, 13);
+  m.hold = WSOFT_SAVE_NEED_PACKER;
+  m.high = 3300;
+  m.feed(3250, 8);
+  TEST_ASSERT_TRUE(m.saver.has_pending());
+  TEST_ASSERT_EQUAL_UINT32(1, m.saver.pending_gen());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, m.step(0, false));
+  TEST_ASSERT_EQUAL(3250, m.issued.value);
+  Lift c;  // the hold clears with the bag still on: now it is a pack, at once
+  c.feed(0, 4);
+  c.feed(3250, 13);
+  c.hold = WSOFT_SAVE_NEED_PACKER;
+  c.high = 3300;
+  c.feed(3250, 8);
+  c.hold = WSOFT_SAVE_NONE;
+  c.now += 30;
+  int64_t judged_at = c.now;
+  c.feed(3250, 1);
+  TEST_ASSERT_EQUAL_UINT32(2, c.saver.pending_gen());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, c.saver.waiting());
+  TEST_ASSERT_EQUAL(1, c.feed(0, 1));
+  TEST_ASSERT_EQUAL(3250, c.issued.value);
+  TEST_ASSERT_TRUE(c.issued.at == judged_at);
+}
+
+// Rule B holds only while the reading is back within the RS485 stable range of the waiting weight.
+// One digit past it is a new steady weight: a hold stops it from counting, so it drops the waiting
+// bag. A pack that waits and settles much lighter is a new steady weight too (the last one wins),
+// and a reading back with other decimals is never the waiting load.
+void test_lift_off_rule_b_holds_within_the_stable_range_only() {
+  const int32_t inside[] = {3102, 3098};
+  for (int32_t back : inside) {
+    Lift b;
+    b.range = 2;
+    b.feed(0, 4);
+    int64_t steady_at = b.now;
+    b.feed(3100, 13);
+    b.hold = WSOFT_SAVE_NEED_PACKER;
+    b.now += 10;
+    b.fresh = false;  // one lost poll
+    b.feed(3100, 1);
+    b.fresh = true;
+    b.feed(back, 16);  // 4 s more: longer than the steady time
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+    TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.step(0, false));
+    TEST_ASSERT_EQUAL(3100, b.issued.value);
+    TEST_ASSERT_TRUE(b.issued.at == steady_at);
+  }
+  const int32_t outside[] = {3103, 3097};
+  for (int32_t back : outside) {
+    Lift b;
+    b.range = 2;
+    b.feed(0, 4);
+    b.feed(3100, 13);
+    b.hold = WSOFT_SAVE_NEED_PACKER;
+    b.fresh = false;
+    b.feed(3100, 1);
+    b.fresh = true;
+    b.feed(back, 16);
+    TEST_ASSERT_FALSE(b.saver.has_pending());
+    TEST_ASSERT_EQUAL(0, b.feed(0, 1));
+  }
+  Lift l;  // a pack that waits settles much lighter: the lighter weight is saved (here a miss)
+  l.range = 2;
+  l.feed(0, 4);
+  l.feed(3100, 13);
+  l.feed(2500, 2);
+  l.feed(2950, 16);
+  TEST_ASSERT_EQUAL_UINT32(2, l.saver.pending_gen());
+  TEST_ASSERT_EQUAL(1, l.feed(0, 1));
+  TEST_ASSERT_EQUAL(2950, l.issued.value);
+  Lift d;  // back with other decimals after a lost poll: not the waiting load
+  d.range = 2;
+  d.feed(0, 4);
+  d.feed(3100, 13);
+  d.fresh = false;
+  d.feed(3100, 1);
+  d.fresh = true;
+  d.decimals = 3;
+  d.feed(3100, 16);
+  TEST_ASSERT_EQUAL_UINT32(2, d.saver.pending_gen());
+}
+
+// In auto pack mode a load that is not a bag (an empty bag, a scoop, a bag under half full) never
+// counts, so it gets no OUTSIDE HI-LO LIMITS notice: "it counts as a miss" would not be true. A bag
+// outside every size does. With lift-off off, every load outside the limits gets it, as before.
+void test_lift_off_a_load_that_is_not_a_bag_gets_no_miss_notice() {
+  const int32_t empties[] = {25, 700, 1540};
+  for (int32_t v : empties) {
+    Lift b;
+    b.feed(0, 4);
+    TEST_ASSERT_EQUAL(0, b.feed(v, 16));  // still for 4 s
+    TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, b.saver.waiting());
+    TEST_ASSERT_EQUAL(0, b.saver.countdown());
+    TEST_ASSERT_FALSE(b.saver.has_pending());
+  }
+  Lift m;  // half the target or more is a bag: the notice is back
+  m.feed(0, 4);
+  m.feed(1550, 13);
+  TEST_ASSERT_TRUE(m.saver.has_pending());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, m.saver.waiting());
+  Lift o;  // lift-off off: as before
+  o.saver.set_lift_off(false);
+  o.feed(0, 4);
+  o.feed(25, 16);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, o.saver.waiting());
+}
+
 // Rule C: the bag came off but the empty scoop stayed on, so the scale never showed 0. The notice
 // says take the load off, a tap is refused (it never saves the scoop in the bag's place), and the
-// bag that waits is saved at the 0. A packer hold does not change that. A scoop alone, with nothing
-// waiting, is a load like any other: never NEED_ZERO for that reason.
+// bag that waits is saved at the 0. A packer hold does not change that; an alarm, blanking and a
+// lost signal still come first. A scoop alone, with nothing waiting, never counts: no NEED_ZERO and
+// no OUT_OF_LIMITS notice for it.
 void test_lift_off_a_scoop_left_on_says_take_the_load_off() {
   const int32_t waits[] = {3100, 2000};  // a pack, a miss
   for (int32_t w : waits) {
@@ -1291,13 +1431,31 @@ void test_lift_off_a_scoop_left_on_says_take_the_load_off() {
       TEST_ASSERT_EQUAL_UINT32(2, b.saver.next_seq());
     }
   }
+  Lift a;  // an alarm and blanking still come first, and a tap with no signal says so
+  a.feed(0, 4);
+  a.feed(3100, 13);
+  a.alarm = true;
+  a.feed(40, 8);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_ALARM, a.saver.waiting());
+  a.alarm = false;
+  a.hold = WSOFT_SAVE_BLANK;
+  a.feed(40, 2);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_BLANK, a.saver.waiting());
+  a.hold = WSOFT_SAVE_NONE;
+  a.linked = false;
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NO_SIGNAL, a.tap(40));
+  TEST_ASSERT_TRUE(a.saver.has_pending());
+  a.linked = true;
+  TEST_ASSERT_EQUAL(1, a.feed(0, 1));
+  TEST_ASSERT_EQUAL(3100, a.issued.value);
+
   Lift s;  // nothing waits
   s.feed(0, 4);
   for (int i = 0; i < 20; i++) {
     s.feed(40, 1);
     TEST_ASSERT_NOT_EQUAL(WSOFT_SAVE_NEED_ZERO, s.saver.waiting());
   }
-  TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, s.saver.waiting());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, s.saver.waiting());  // it never counts: no notice at all
   s.feed(0, 4);  // nor after a bag was saved as it came off
   s.feed(3100, 13);
   TEST_ASSERT_EQUAL(1, s.feed(0, 1));
@@ -1479,6 +1637,9 @@ int main(int, char **) {
   RUN_TEST(test_lift_off_a_miss_is_judged_again_when_its_state_changes);
   RUN_TEST(test_lift_off_a_pack_that_waits_stays_the_pack);
   RUN_TEST(test_lift_off_a_lost_poll_or_a_signal_gap_keeps_the_waiting_load);
+  RUN_TEST(test_lift_off_a_miss_judged_again_under_a_hold_is_still_saved);
+  RUN_TEST(test_lift_off_rule_b_holds_within_the_stable_range_only);
+  RUN_TEST(test_lift_off_a_load_that_is_not_a_bag_gets_no_miss_notice);
   RUN_TEST(test_lift_off_a_scoop_left_on_says_take_the_load_off);
   RUN_TEST(test_lift_off_a_tapped_load_or_a_load_on_at_boot_is_not_saved_at_the_lift);
   RUN_TEST(test_lift_off_a_tap_after_a_lift_off_save_is_not_a_lift_off_save);
