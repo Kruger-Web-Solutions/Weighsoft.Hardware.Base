@@ -910,6 +910,67 @@ void test_what_to_do_next_to_the_hilo_word() {
   TEST_ASSERT_EQUAL_STRING("", m.hint);
 }
 
+// Auto pack mode (Hub ADR 0013): a bag saves as it comes off. The count is the time until it counts
+// (READY IN 3); then the SAVE box and the hint say to lift it off. That notice is an info: no band.
+void test_model_save_button_in_auto_pack_mode() {
+  WsoftUiInput in = weighing();
+  WsoftUiModel m;
+  in.auto_save = true;
+  in.lift_off = true;
+  in.zone = WSOFT_RELAY_OK;
+  in.style = WSOFT_UI_STYLE_COLOUR;
+  in.countdown = 3;
+  wsoft_ui_model(in, &m);
+  TEST_ASSERT_EQUAL_STRING("READY IN 3", m.save_line);
+  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_ON, m.save_look);
+  TEST_ASSERT_EQUAL_STRING("READY", m.word);
+  TEST_ASSERT_EQUAL_STRING("IN 3", m.hint);
+  // It counted: lift it off to save it.
+  in.countdown = 0;
+  in.waiting = WSOFT_SAVE_LIFT;
+  wsoft_ui_model(in, &m);
+  TEST_ASSERT_EQUAL_STRING("LIFT TO SAVE", m.save_line);
+  TEST_ASSERT_EQUAL(WSOFT_UI_LOOK_BTN, m.save_look);
+  TEST_ASSERT_EQUAL_STRING("GOOD", m.word);
+  TEST_ASSERT_EQUAL_STRING("LIFT IT OFF", m.hint);
+  TEST_ASSERT_EQUAL(WSOFT_UI_SLOT_NONE, m.slot);
+  in.style = WSOFT_UI_STYLE_CLASSIC;
+  wsoft_ui_model(in, &m);
+  TEST_ASSERT_EQUAL_STRING("OK", m.word);
+  TEST_ASSERT_EQUAL_STRING("LIFT IT OFF", m.hint);
+  TEST_ASSERT_EQUAL_STRING("LIFT TO SAVE", m.save_line);
+  // Lifted: SAVED shows for its 3 s. The next bag put on in that time is not "done".
+  in.style = WSOFT_UI_STYLE_COLOUR;
+  in.waiting = WSOFT_SAVE_NONE;
+  in.recent = WSOFT_SAVE_SAVED;
+  in.saved_seq = 12;
+  in.countdown = 2;
+  wsoft_ui_model(in, &m);
+  TEST_ASSERT_EQUAL_STRING("SAVED #12", m.save_line);
+  TEST_ASSERT_EQUAL_STRING("READY", m.word);
+  TEST_ASSERT_EQUAL_STRING("IN 2", m.hint);
+  // A tap saves the load on the scale, as before: that one is done.
+  in.countdown = 0;
+  in.waiting = WSOFT_SAVE_ALREADY;
+  in.saved_seq = 13;
+  wsoft_ui_model(in, &m);
+  TEST_ASSERT_EQUAL_STRING("SAVED #13", m.save_line);
+  TEST_ASSERT_EQUAL_STRING("DONE", m.word);
+  TEST_ASSERT_EQUAL_STRING("TAKE IT OFF", m.hint);
+  // Outside auto pack mode the words stay as they were.
+  in.lift_off = false;
+  in.recent = WSOFT_SAVE_NONE;
+  in.waiting = WSOFT_SAVE_NONE;
+  in.countdown = 3;
+  wsoft_ui_model(in, &m);
+  TEST_ASSERT_EQUAL_STRING("SAVING IN 3", m.save_line);
+  TEST_ASSERT_EQUAL_STRING("SAVING", m.word);
+  in.countdown = 0;
+  in.recent = WSOFT_SAVE_SAVED;
+  wsoft_ui_model(in, &m);
+  TEST_ASSERT_EQUAL_STRING("DONE", m.word);
+}
+
 void test_model_plate_line() {
   WsoftScaleSetup setup;
   WsoftCardFormat card;
@@ -1109,6 +1170,7 @@ int main(int, char **) {
   RUN_TEST(test_only_rows_that_changed_get_painted);
   RUN_TEST(test_the_style_of_the_live_page);
   RUN_TEST(test_what_to_do_next_to_the_hilo_word);
+  RUN_TEST(test_model_save_button_in_auto_pack_mode);
   RUN_TEST(test_model_plate_line);
   RUN_TEST(test_a_plate_never_shows_a_cut_number);
   RUN_TEST(test_there_is_a_golden_for_every_screen);

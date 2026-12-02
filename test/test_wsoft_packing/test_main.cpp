@@ -843,7 +843,9 @@ void test_valid_checks_a_stored_copy() {
 
 // The board's loop in short (lib/wsoft_esp): one pick per reading, the picked size's state goes
 // to the saver, auto save is on and waits the Hub's steady time, and a save is stamped with the
-// size, packing on, and the assigned packer.
+// size, packing on, and the assigned packer. In auto pack mode the saver saves a bag as it comes
+// off (Hub ADR 0013): a load nearer to empty than to its size is not a bag, and the stamp of the
+// moment a load counted is kept (pending, as the board's snapshot) for its weighing.
 struct PackBench {
   WsoftPackingConfig cfg;
   WsoftWeighingSaver saver{1};
@@ -851,23 +853,58 @@ struct PackBench {
   TradeWeight issued;
   size_t index = 0;
   WsoftHiloState state = WSOFT_HILO_NONE;
+  uint32_t gen = 0;
+  WsoftHiloStamp pending;  // the stamp of the load that waits to come off
+  int64_t pending_at = 0;  // the unix time it counted
+  WsoftHiloStamp saved;    // the stamp of the last saved weighing
+
+  // The unix time moves on with the readings.
+  int64_t unix_now() const { return 1796126400 + t / 1000; }
+
+  WsoftHiloStamp stamp_now(bool picked) const {
+    WsoftHiloStamp s;
+    if (!picked) return s;
+    const WsoftHiloProduct &size = cfg.sizes[index];
+    s.on = true;
+    strcpy(s.code, size.code);
+    s.target_g = size.target_g;
+    s.low_g = size.low_g;
+    s.high_g = size.high_g;
+    s.state = state;
+    s.auto_saved = true;
+    s.packing = true;
+    return s;
+  }
 
   // count readings 250 ms apart of a net weight in grams (kg with 3 decimals); how many saved.
   int feed(int32_t grams, int count) {
-    int saved = 0;
+    int n = 0;
     for (int i = 0; i < count; i++, t += 250) {
       state = WSOFT_HILO_NONE;
       bool picked = wsoft_packing_pick(cfg, grams, 3, 1, &index, &state);
       saver.set_auto_save_ms(picked ? wsoft_packing_steady_ms(cfg) : WSOFT_AUTO_SAVE_MS);
-      if (saver.update({true, true, true, false, grams, 3, 1, t, 1796126400}, true, false, false, &issued,
-                       WSOFT_SAVE_NONE, state) == WSOFT_SAVE_SAVED) {
-        saved++;
+      saver.set_lift_off(picked);
+      bool bag = !(picked && state != WSOFT_HILO_PASS && wsoft_packing_nearer_empty(cfg.sizes[index], grams, 3, 1));
+      WsoftSaveResult r = saver.update({true, true, true, false, grams, 3, 1, t, unix_now()}, true, false, false,
+                                       &issued, WSOFT_SAVE_NONE, state, bag);
+      if (saver.pending_gen() != gen) {
+        gen = saver.pending_gen();
+        pending = stamp_now(picked);
+        pending_at = unix_now();
+      }
+      if (r == WSOFT_SAVE_SAVED) {
+        saved = saver.last_lift_off() ? pending : stamp_now(picked);
+        n++;
       }
     }
-    return saved;
+    return n;
   }
 };
 
+// Hub ADR 0013 (Jurien, 2 Dec 2026): a bag counts once it stood still for the steady time, and is
+// saved when it comes off, with the last weight that stood still. A packer who pauses at 1 kg on the
+// way to 3 kg no longer gets a 1 kg bag counted: the lift saves ONE 3 kg bag, stamped with the size
+// and time of the moment it stood still (the empty scale itself picks the 1 kg size, LOW).
 void test_auto_pack_mode_counts_each_bag_once_inside_its_size() {
   PackBench b;
   b.cfg = fixture_config();
@@ -875,46 +912,157 @@ void test_auto_pack_mode_counts_each_bag_once_inside_its_size() {
   b.feed(0, 4);
   TEST_ASSERT_EQUAL(0, b.feed(1002, 8));  // 1.75 s still: under the 2 s steady time
   TEST_ASSERT_EQUAL(1, b.saver.countdown());
-  TEST_ASSERT_EQUAL(1, b.feed(1002, 1));  // 2 s: a 1 kg bag
+  TEST_ASSERT_EQUAL(0, b.feed(1002, 1));  // 2 s: it counts as a 1 kg bag, saved when it comes off
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL_STRING("BAG1KG", b.pending.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.pending.state);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  TEST_ASSERT_EQUAL(0, b.feed(1002, 20));  // the bag stays on: nothing yet
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));      // lifted: one 1 kg bag
   TEST_ASSERT_EQUAL(1002, b.issued.value);
-  TEST_ASSERT_EQUAL(0, (int)b.index);
-  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.state);
-  TEST_ASSERT_EQUAL(0, b.feed(1002, 20));  // the bag stays on: counted once
-  b.feed(0, 2);
-  // A 3 kg bag still being filled: the scale stops at 2.5 kg (in the gap) and waits for it.
-  TEST_ASSERT_EQUAL(0, b.feed(2500, 20));
+  TEST_ASSERT_EQUAL_STRING("BAG1KG", b.saved.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.saved.state);
+  TEST_ASSERT_EQUAL(0, b.feed(0, 2));
+  // A 3 kg bag being filled: the packer stops at 1 kg long enough to count (2 s) ...
+  TEST_ASSERT_EQUAL(0, b.feed(1000, 9));
+  TEST_ASSERT_EQUAL_STRING("BAG1KG", b.pending.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.pending.state);
+  // ... then at 2.5 kg, in the gap (a miss, LOW against the 3 kg size) ...
+  TEST_ASSERT_EQUAL(0, b.feed(2500, 9));
   TEST_ASSERT_EQUAL(1, (int)b.index);
-  TEST_ASSERT_EQUAL(WSOFT_HILO_LOW, b.state);
+  TEST_ASSERT_EQUAL_STRING("BAG3KG", b.pending.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_LOW, b.pending.state);
   TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, b.saver.waiting());
-  // A short stop at 1 kg on the way up (1.75 s) is not long enough to count as a 1 kg bag.
-  TEST_ASSERT_EQUAL(0, b.feed(1000, 8));
-  TEST_ASSERT_EQUAL(0, b.feed(3050, 8));  // topped up into the 3 kg range: 1.75 s ...
-  TEST_ASSERT_EQUAL(1, b.feed(3050, 1));  // ... 2 s: counted as 3 kg
-  TEST_ASSERT_EQUAL(1, (int)b.index);
-  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.state);
+  // ... and tops it up into the 3 kg range: the last steady weight wins.
+  TEST_ASSERT_EQUAL(0, b.feed(3050, 9));
+  TEST_ASSERT_EQUAL_STRING("BAG3KG", b.pending.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.pending.state);
+  int64_t counted_at = b.pending_at;
+  TEST_ASSERT_EQUAL(0, b.feed(3050, 20));  // still on, 5 s more
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));      // lifted: ONE weighing for the whole bag
+  const TradeWeight bag3 = b.issued;
+  TEST_ASSERT_EQUAL(0, b.feed(0, 8));
+  TEST_ASSERT_EQUAL_UINT32(3, b.saver.next_seq());
+  TEST_ASSERT_EQUAL(3050, bag3.value);
+  TEST_ASSERT_TRUE(bag3.at == counted_at);
+  TEST_ASSERT_TRUE(b.unix_now() > counted_at);
+  TEST_ASSERT_EQUAL(0, (int)b.index);  // the empty scale picks the 1 kg size, LOW ...
+  TEST_ASSERT_EQUAL(WSOFT_HILO_LOW, b.state);
+  TEST_ASSERT_EQUAL_STRING("BAG3KG", b.saved.code);  // ... the weighing keeps the 3 kg size
+  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.saved.state);
 
-  WsoftHiloStamp stamp;
-  const WsoftHiloProduct &size = b.cfg.sizes[b.index];
-  stamp.on = true;
-  strcpy(stamp.code, size.code);
-  stamp.target_g = size.target_g;
-  stamp.low_g = size.low_g;
-  stamp.high_g = size.high_g;
-  stamp.state = b.state;
-  stamp.auto_saved = true;
-  stamp.packing = true;
+  WsoftHiloStamp stamp = b.saved;
   WsoftWeighingMeta meta = META;
   meta.hilo = &stamp;
   meta.packer_id = b.cfg.packer_code;
   meta.packer_name = b.cfg.packer_name;
   char out[1024];
-  TEST_ASSERT_TRUE(wsoft_weighing_json(b.issued, meta, out, sizeof out));
+  TEST_ASSERT_TRUE(wsoft_weighing_json(bag3, meta, out, sizeof out));
   TEST_ASSERT_TRUE(strstr(out,
                           "\"for_trade\":false},\"hi_lo\":{\"state\":\"PASS\",\"reading_kg\":3.05,\"target_kg\":3,"
                           "\"low_limit_kg\":2.97,\"high_limit_kg\":3.1,\"deadband_kg\":0,"
                           "\"tolerance\":{\"source\":\"hub-packing-v1\"},\"auto_saved\":true,"
                           "\"product_code\":\"BAG3KG\"},\"packer_id\":\"P001\",\"packer_name\":\"Thandi\"}") !=
                    nullptr);
+}
+
+// Hub ADR 0013: a bag outside every size is saved as it comes off too, as a miss: LOW or HIGH
+// against the nearest size, tolerance.source "hub-packing-v1", no operator_override, and no bag used
+// (wsoft_packer_counts_save). An empty bag or a scoop (nearer to empty than to every size) is never
+// saved.
+void test_auto_pack_mode_saves_misses_as_they_come_off() {
+  PackBench b;
+  b.cfg = fixture_config();
+  b.cfg.steady_s = 2;
+  b.feed(0, 4);
+  TEST_ASSERT_EQUAL(0, b.feed(450, 40));  // under half of the nearest size (1 kg): not a bag
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(0, b.saver.countdown());
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));
+  // Too light for the nearest size (3 kg).
+  TEST_ASSERT_EQUAL(0, b.feed(2800, 9));
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL(2800, b.issued.value);
+  TEST_ASSERT_EQUAL_STRING("BAG3KG", b.saved.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_LOW, b.saved.state);
+  TEST_ASSERT_FALSE(b.saved.overridden);
+  TEST_ASSERT_FALSE(b.saver.last_overridden());
+  TEST_ASSERT_FALSE(wsoft_packer_counts_save(&b.saved));
+  WsoftWeighingMeta meta = META;
+  meta.hilo = &b.saved;
+  char out[1024];
+  TEST_ASSERT_TRUE(wsoft_weighing_json(b.issued, meta, out, sizeof out));
+  TEST_ASSERT_TRUE(strstr(out,
+                          "\"hi_lo\":{\"state\":\"LOW\",\"reading_kg\":2.8,\"target_kg\":3,\"low_limit_kg\":2.97,"
+                          "\"high_limit_kg\":3.1,\"deadband_kg\":0,\"tolerance\":{\"source\":\"hub-packing-v1\"},"
+                          "\"auto_saved\":true,\"product_code\":\"BAG3KG\"}") != nullptr);
+  TEST_ASSERT_TRUE(strstr(out, "operator_override") == nullptr);
+  // Too heavy for the nearest size (5 kg).
+  TEST_ASSERT_EQUAL(0, b.feed(5300, 9));
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL_STRING("BAG5KG", b.saved.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_HIGH, b.saved.state);
+  TEST_ASSERT_FALSE(wsoft_packer_counts_save(&b.saved));
+  TEST_ASSERT_TRUE(wsoft_weighing_json(b.issued, meta, out, sizeof out));
+  TEST_ASSERT_TRUE(strstr(out, "\"state\":\"HIGH\",\"reading_kg\":5.3,") != nullptr);
+  TEST_ASSERT_TRUE(strstr(out, "operator_override") == nullptr);
+  // Inside a size: a pack, and a bag used.
+  TEST_ASSERT_EQUAL(0, b.feed(4990, 9));
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL_STRING("BAG5KG", b.saved.code);
+  TEST_ASSERT_EQUAL(WSOFT_HILO_PASS, b.saved.state);
+  TEST_ASSERT_TRUE(wsoft_packer_counts_save(&b.saved));
+  TEST_ASSERT_EQUAL_UINT32(4, b.saver.next_seq());
+}
+
+// Not a bag (Hub ADR 0013): outside the size and under half its target, exactly, in every unit the
+// pick takes. Nothing on the scale, or a unit or decimals the pick does not take, is never a bag.
+void test_nearer_empty_at_its_edges() {
+  const WsoftPackingConfig cfg = fixture_config();
+  const WsoftHiloProduct &bag1 = cfg.sizes[0];  // 980..1050 g, target 1000 g
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 499, 3, 1));    // 0.499 kg
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 500, 3, 1));   // half: a bag (a miss, LOW)
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 979, 3, 1));   // LOW
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 980, 3, 1));   // inside
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 1051, 3, 1));  // HIGH
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 0, 3, 1));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, -20, 3, 1));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 49, 2, 1));   // 0.49 kg
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 50, 2, 1));  // 0.50 kg
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 0, 0, 1));    // whole kg: 0 kg
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 1, 0, 1));   // 1 kg is inside
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 499, 0, 3));   // grams
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 500, 0, 3));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 4999, 1, 3));  // 499.9 g
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 5000, 1, 3));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 499, 6, 2));   // 0.000499 t
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(bag1, 500, 6, 2));
+  // An odd target: half of 1001 g is 500.5 g, nothing is rounded.
+  WsoftHiloProduct odd = bag1;
+  odd.target_g = 1001;
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(odd, 500, 3, 1));
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(odd, 501, 3, 1));
+  // Tonnes: a 1 t bag.
+  WsoftHiloProduct ton = bag1;
+  ton.target_g = 1000000;
+  ton.low_g = 990000;
+  ton.high_g = 1020000;
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(ton, 499, 3, 2));  // 0.499 t
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(ton, 500, 3, 2));
+  // The largest weight and size there are: no overflow.
+  WsoftHiloProduct top = bag1;
+  top.target_g = 99999999;
+  top.low_g = 99999000;
+  top.high_g = 99999999;
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(top, 2147483647, 6, 2));
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(top, 2147483647, 0, 3));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(top, 49999999, 0, 3));
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(top, 50000000, 0, 3));
+  // A unit or decimals the pick does not take.
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, 3, 0));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, 3, 4));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, 10, 1));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, -1, 1));
 }
 
 // Off: the same loads with the pick off are judged like any load without a product (NONE).
@@ -957,6 +1105,8 @@ int main(int, char **) {
   RUN_TEST(test_same_compares_fields_not_bytes);
   RUN_TEST(test_valid_checks_a_stored_copy);
   RUN_TEST(test_auto_pack_mode_counts_each_bag_once_inside_its_size);
+  RUN_TEST(test_auto_pack_mode_saves_misses_as_they_come_off);
+  RUN_TEST(test_nearer_empty_at_its_edges);
   RUN_TEST(test_auto_pack_mode_off_changes_nothing);
   return UNITY_END();
 }

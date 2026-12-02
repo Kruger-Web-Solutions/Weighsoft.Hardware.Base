@@ -228,6 +228,17 @@ void test_notice_says_what_stops_a_save() {
   TEST_ASSERT_TRUE(has(view(s), "\"notice_code\":null"));
 }
 
+// Auto pack mode (Hub ADR 0013): the bag counted and saves as it comes off. An info, not a stop.
+void test_notice_lift_the_bag_off_is_an_info() {
+  WSoftSnapshot s = live(3050);
+  s.save_waiting = WSOFT_SAVE_LIFT;
+  std::string j = view(s);
+  TEST_ASSERT_TRUE(has(j, "\"notice_code\":\"LIFT\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_title\":\"LIFT THE BAG OFF\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_detail\":\"It saves when it comes off\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_level\":\"info\""));
+}
+
 // ---------- RS232 weight text ----------
 
 void test_rs232_source_is_reported() {
@@ -399,6 +410,7 @@ int main(int, char **) {
   RUN_TEST(test_rs232_source_is_reported);
   RUN_TEST(test_load_cell_source_is_reported);
   RUN_TEST(test_notice_says_what_stops_a_save);
+  RUN_TEST(test_notice_lift_the_bag_off_is_an_info);
   RUN_TEST(test_weight_text_parses_sign_digits_and_decimals);
   RUN_TEST(test_weight_text_rejects_non_weights_without_change);
   RUN_TEST(test_feed_weight_is_the_number_or_nothing);

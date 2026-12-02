@@ -275,3 +275,12 @@ bool wsoft_packing_pick(const WsoftPackingConfig &cfg, int32_t net_value, int de
   if (state_out != nullptr) *state_out = state;
   return true;
 }
+
+bool wsoft_packing_nearer_empty(const WsoftHiloProduct &size, int32_t net_value, int decimals, int unit) {
+  int64_t per_unit = 0, scale = 0;
+  if (net_value <= 0 || !reading_scale(decimals, unit, &per_unit, &scale)) return true;
+  if (wsoft_hilo_check(size, net_value, decimals, unit) == WSOFT_HILO_PASS) return false;
+  // grams = net * per_unit / 10^decimals, so 2 * grams < target is 2 * net * per_unit < target *
+  // 10^decimals: nothing is rounded. 2 * 2^31 * 10^6 and any int32 target times 10^9 fit in int64.
+  return 2 * (int64_t)net_value * per_unit < (int64_t)size.target_g * scale;
+}

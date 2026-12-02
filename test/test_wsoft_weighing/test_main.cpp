@@ -469,7 +469,7 @@ void test_tap_outside_the_limits_needs_a_second_tap() {
 }
 
 void test_every_result_has_words() {
-  for (int r = WSOFT_SAVE_SAVED; r <= WSOFT_SAVE_NO_BAGS; r++) {
+  for (int r = WSOFT_SAVE_SAVED; r <= WSOFT_SAVE_LIFT; r++) {
     size_t length = strlen(wsoft_save_result_text((WsoftSaveResult)r));
     TEST_ASSERT_TRUE(length > 0 && length <= 16);
   }
@@ -533,7 +533,7 @@ void test_every_notice_fits_the_screens() {
   TEST_ASSERT_FALSE(wsoft_save_notice(WSOFT_SAVE_NONE, &n));
   TEST_ASSERT_FALSE(wsoft_save_notice(WSOFT_SAVE_SAVED, &n));
   TEST_ASSERT_FALSE(wsoft_save_notice(WSOFT_SAVE_EMPTY, &n));
-  for (int r = WSOFT_SAVE_SAVED; r <= WSOFT_SAVE_NO_BAGS; r++) {
+  for (int r = WSOFT_SAVE_SAVED; r <= WSOFT_SAVE_LIFT; r++) {
     if (r == WSOFT_SAVE_EMPTY || r == WSOFT_SAVE_SAVED) continue;
     TEST_ASSERT_TRUE(wsoft_save_notice((WsoftSaveResult)r, &n));
     TEST_ASSERT_TRUE(strlen(n.title) > 0 && strlen(n.title) <= 20);
@@ -660,6 +660,445 @@ void test_save_notice_copy_keeps_title_buf_bound() {
   TEST_ASSERT_EQUAL_STRING("NO POCKETS LEFT", c.title);
 }
 
+// ---------- lift-off mode (Hub ADR 0013: auto pack mode on a W-Soft board) ----------
+
+// One pack size of 3000 to 3200 kg (target 3100), auto save on (auto pack mode saves by itself), a
+// reading every 250 ms. bag() is what the board asks wsoft_packing_nearer_empty: a load outside the
+// size and under half its target is not a bag. As the board does, no live signal means no Hi-Lo state.
+struct Lift {
+  WsoftWeighingSaver saver{1};
+  uint32_t t = 0;
+  int64_t now = 1762520400;
+  TradeWeight issued;
+  WsoftSaveResult last = WSOFT_SAVE_NONE;
+  WsoftSaveResult hold = WSOFT_SAVE_NONE;
+  bool full = false;  // the outbox holds 32 unsent weighings
+  bool linked = true;
+  bool fresh = true;
+  bool alarm = false;
+
+  Lift() { saver.set_lift_off(true); }
+
+  static WsoftHiloState state(int32_t value) {
+    return value < 3000 ? WSOFT_HILO_LOW : value > 3200 ? WSOFT_HILO_HIGH : WSOFT_HILO_PASS;
+  }
+  static bool bag(int32_t value) { return state(value) == WSOFT_HILO_PASS || 2 * value >= 3100; }
+
+  WsoftSaveResult step(int32_t value, bool tap) {
+    last = saver.update({true, linked, fresh, alarm, value, 0, 1, t, now}, true, tap, full, &issued, hold,
+                        linked ? state(value) : WSOFT_HILO_NONE, bag(value));
+    t += 250;
+    return last;
+  }
+  // count readings of value; returns how many weighings were saved.
+  int feed(int32_t value, int count) {
+    int saved = 0;
+    for (int i = 0; i < count; i++) {
+      if (step(value, false) == WSOFT_SAVE_SAVED) saved++;
+    }
+    return saved;
+  }
+  WsoftSaveResult tap(int32_t value) { return step(value, true); }
+};
+
+// Off until the board turns it on (auto pack mode): every other board saves at the steady moment,
+// as before, and the bag flag counts for nothing then.
+void test_lift_off_is_off_by_default() {
+  WsoftWeighingSaver saver{1};
+  TEST_ASSERT_FALSE(saver.lift_off());
+  TEST_ASSERT_FALSE(saver.has_pending());
+  TEST_ASSERT_EQUAL_UINT32(0, saver.pending_gen());
+  TEST_ASSERT_FALSE(saver.last_lift_off());
+  TradeWeight issued;
+  uint32_t t = 0;
+  int saved = 0;
+  for (int i = 0; i < 4; i++, t += 250) {
+    saver.update({true, true, true, false, 0, 0, 1, t, 1762520400}, true, false, false, &issued, WSOFT_SAVE_NONE,
+                 WSOFT_HILO_NONE, false);
+  }
+  for (int i = 0; i < 13; i++, t += 250) {
+    if (saver.update({true, true, true, false, 1000, 0, 1, t, 1762520400}, true, false, false, &issued, WSOFT_SAVE_NONE,
+                     WSOFT_HILO_NONE, false) == WSOFT_SAVE_SAVED) {
+      saved++;
+    }
+  }
+  TEST_ASSERT_EQUAL(1, saved);  // saved at 3 s, with the load still on
+  TEST_ASSERT_FALSE(saver.last_lift_off());
+  TEST_ASSERT_FALSE(saver.has_pending());
+  saver.set_lift_off(true);
+  TEST_ASSERT_TRUE(saver.lift_off());
+}
+
+// Jurien, 2 Dec 2026: "IT MUST STILL WAIT FOR THE 2-3SEC STABLE AND THEN SAVE IT". A bag still for
+// the steady time is not saved then: it waits as the pending load and is saved when the scale shows
+// 0, with its own weight and the time it stood still.
+void test_lift_off_saves_a_steady_bag_when_it_comes_off() {
+  Lift b;
+  b.feed(0, 4);
+  TEST_ASSERT_EQUAL(0, b.feed(3100, 12));  // 2.75 s still
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  int64_t steady_at = b.now;
+  TEST_ASSERT_EQUAL(0, b.feed(3100, 1));  // 3 s: it counts, nothing is saved yet
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.next_seq());
+  b.now += 5;
+  TEST_ASSERT_EQUAL(0, b.feed(3100, 40));  // 10 s more on the scale: one load, counted once
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  b.now += 60;  // lifted a minute later
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.step(0, false));
+  TEST_ASSERT_TRUE(b.issued.valid);
+  TEST_ASSERT_EQUAL_UINT32(1, b.issued.seq);
+  TEST_ASSERT_EQUAL(3100, b.issued.value);
+  TEST_ASSERT_EQUAL(0, b.issued.decimals);
+  TEST_ASSERT_EQUAL(1, b.issued.unit);
+  TEST_ASSERT_TRUE(b.issued.at == steady_at);  // the time it stood still, not the lift
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.last().seq);
+  TEST_ASSERT_EQUAL_UINT32(2, b.saver.next_seq());
+  TEST_ASSERT_TRUE(b.saver.last_lift_off());
+  TEST_ASSERT_FALSE(b.saver.last_overridden());
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, b.saver.waiting());
+  TEST_ASSERT_EQUAL(0, b.feed(0, 8));  // saved once
+  // The next bag: the 0 the last one came off with is the 0 it needs.
+  b.feed(3150, 13);
+  TEST_ASSERT_EQUAL_UINT32(2, b.saver.pending_gen());
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL_UINT32(2, b.issued.seq);
+  TEST_ASSERT_EQUAL(3150, b.issued.value);
+}
+
+// The count is the time until the bag counts (the screen says READY IN 3), LOW and HIGH too; 0 once
+// it is the pending load, and none for a load that is not a bag or cannot be saved.
+void test_lift_off_counts_down_to_the_pending_load() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3100, 1);
+  TEST_ASSERT_EQUAL(3, b.saver.countdown());
+  b.feed(3100, 4);  // 1 s still
+  TEST_ASSERT_EQUAL(2, b.saver.countdown());
+  b.feed(3100, 7);  // 2.75 s
+  TEST_ASSERT_EQUAL(1, b.saver.countdown());
+  b.feed(3100, 1);  // 3 s: the pending load
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(0, b.saver.countdown());
+  b.feed(3100, 8);
+  TEST_ASSERT_EQUAL(0, b.saver.countdown());
+  b.feed(3180, 1);  // topped up: a new still period counts again
+  TEST_ASSERT_EQUAL(3, b.saver.countdown());
+  const int32_t misses[] = {2000, 3300};  // too light, too heavy: saved as misses, so counted down
+  for (int32_t w : misses) {
+    Lift m;
+    m.feed(0, 4);
+    m.feed(w, 5);
+    TEST_ASSERT_EQUAL(2, m.saver.countdown());
+  }
+  Lift scoop;  // not a bag
+  scoop.feed(0, 4);
+  scoop.feed(1000, 5);
+  TEST_ASSERT_EQUAL(0, scoop.saver.countdown());
+  Lift full;  // nothing can be saved
+  full.feed(0, 4);
+  full.full = true;
+  full.feed(3100, 5);
+  TEST_ASSERT_EQUAL(0, full.saver.countdown());
+  Lift held;
+  held.feed(0, 4);
+  held.hold = WSOFT_SAVE_NEED_PACKER;
+  held.feed(3100, 5);
+  TEST_ASSERT_EQUAL(0, held.saver.countdown());
+}
+
+// The fake 1 kg count: a packer pauses part-way (still for the steady time) and fills on. The pause
+// does not save any more: the last steady weight replaces it, and one lift is one weighing.
+void test_lift_off_the_last_steady_weight_wins() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(2000, 13);  // a pause at 2000 kg (LOW), 3 s still
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, b.saver.waiting());  // a miss waits with today's notice
+  b.feed(2600, 2);  // filling on
+  b.feed(3050, 2);
+  TEST_ASSERT_TRUE(b.saver.has_pending());  // kept while it moves
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, b.saver.waiting());
+  b.now += 30;
+  int64_t full_at = b.now;
+  TEST_ASSERT_EQUAL(0, b.feed(3120, 13));  // full and still for 3 s: it replaces the pause
+  TEST_ASSERT_EQUAL_UINT32(2, b.saver.pending_gen());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  b.now += 5;
+  TEST_ASSERT_EQUAL(1, b.feed(0, 4));  // one lift: one weighing, the full one
+  TEST_ASSERT_EQUAL(3120, b.saver.last().value);
+  TEST_ASSERT_TRUE(b.saver.last().at == full_at);
+  TEST_ASSERT_EQUAL_UINT32(2, b.saver.next_seq());
+}
+
+// Known limit (Hub ADR 0013): a bag lifted before its last weight stood still is saved with the last
+// weight that did.
+void test_lift_off_a_quick_lift_saves_the_last_steady_weight() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  b.feed(3190, 6);  // topped up and lifted 1.5 s later, before it stood still for 3 s
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL(3100, b.issued.value);
+}
+
+// Rule 2: a newer bag that stood still but cannot be saved drops the pending load: no older weight
+// stands in for it. A hold on the same still load keeps it, and "not steady yet" only waits. When the
+// block clears with the newer bag still on and still, that bag counts then.
+void test_lift_off_a_newer_bag_that_cannot_be_saved_drops_the_pending_load() {
+  const WsoftSaveResult holds[] = {WSOFT_SAVE_NEED_PACKER, WSOFT_SAVE_NO_BAGS, WSOFT_SAVE_BLANK, WSOFT_SAVE_BELOW_MIN};
+  for (WsoftSaveResult hold : holds) {
+    Lift b;
+    b.feed(0, 4);
+    b.feed(3050, 13);
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    b.hold = hold;
+    b.feed(3050, 8);  // held, the same still load: kept
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    b.feed(3150, 12);  // topped up: 2.75 s still
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    b.feed(3150, 1);  // 3 s still and held: dropped
+    TEST_ASSERT_FALSE(b.saver.has_pending());
+    b.hold = WSOFT_SAVE_NONE;  // cleared with the bag still on and still: it counts now
+    b.feed(3150, 1);
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+    TEST_ASSERT_EQUAL(3150, b.issued.value);
+  }
+  // An alarm, no clock and a full outbox block it the same way.
+  for (int i = 0; i < 3; i++) {
+    Lift b;
+    b.feed(0, 4);
+    b.feed(3050, 13);
+    b.feed(3150, 12);
+    if (i == 0) b.alarm = true;
+    else if (i == 1) b.now = 1000;
+    else b.full = true;
+    b.feed(3150, 1);
+    TEST_ASSERT_FALSE(b.saver.has_pending());
+    b.alarm = false;
+    b.now = 1762520400;
+    b.full = false;
+    b.feed(3150, 1);
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+    TEST_ASSERT_EQUAL(3150, b.issued.value);
+  }
+  // Not steady yet (the RS485 card's own stable samples) only waits: the older weight stays until
+  // the newer one is steady, then the newer one wins.
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3050, 13);
+  b.hold = WSOFT_SAVE_NOT_STABLE;
+  b.feed(3150, 20);
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  b.hold = WSOFT_SAVE_NONE;
+  b.feed(3150, 1);
+  TEST_ASSERT_EQUAL_UINT32(2, b.saver.pending_gen());
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL(3150, b.issued.value);
+}
+
+// Rule 3: a load nearer to empty than to every size (an empty bag, a scoop, a hand) never waits to be
+// saved, and never drops a pending load: a scoop left on after the bag came off does not lose the bag.
+void test_lift_off_a_load_that_is_not_a_bag_never_waits() {
+  Lift b;
+  b.feed(0, 4);
+  TEST_ASSERT_EQUAL(0, b.feed(1000, 40));
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));
+  b.feed(3100, 13);
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  b.hold = WSOFT_SAVE_NEED_PACKER;  // even with a hold that would drop it for a bag
+  TEST_ASSERT_EQUAL(0, b.feed(400, 40));  // the bag is off, the scoop stays on
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));  // the scoop comes off: the bag is saved
+  TEST_ASSERT_EQUAL(3100, b.issued.value);
+}
+
+// Rule 4: the lift is a live reading of 0. Whatever holds the scale then (a hold, the packer guard,
+// an alarm, a lost clock) does not stop the save: all that was checked when the bag stood still.
+void test_lift_off_nothing_at_the_zero_stops_the_save() {
+  for (int i = 0; i < 7; i++) {
+    Lift b;
+    b.feed(0, 4);
+    int64_t steady_at = b.now;
+    b.feed(3100, 13);
+    if (i == 0) b.hold = WSOFT_SAVE_NEED_PACKER;
+    else if (i == 1) b.hold = WSOFT_SAVE_NO_BAGS;
+    else if (i == 2) b.hold = WSOFT_SAVE_BLANK;
+    else if (i == 3) b.hold = WSOFT_SAVE_BELOW_MIN;
+    else if (i == 4) b.hold = WSOFT_SAVE_NOT_STABLE;
+    else if (i == 5) b.alarm = true;
+    else b.now = 1000;
+    TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.step(0, false));
+    TEST_ASSERT_EQUAL(3100, b.issued.value);
+    TEST_ASSERT_TRUE(b.issued.at == steady_at);
+  }
+}
+
+// A 0 with no live signal, or carried over from an earlier poll, is never the lift (the rule since
+// 8 Nov 2026). A bag lifted in such a gap is saved at the first live 0 after it.
+void test_lift_off_a_zero_without_a_live_signal_is_not_the_lift() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  b.linked = false;
+  TEST_ASSERT_EQUAL(0, b.feed(0, 20));
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NO_SIGNAL, b.saver.waiting());
+  b.linked = true;
+  b.fresh = false;
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  b.fresh = true;
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL(3100, b.issued.value);
+}
+
+// A full outbox as the bag comes off: there is no room, so the load is lost (the board logs it) and
+// the result is FULL. Nothing is saved for it later.
+void test_lift_off_a_full_outbox_at_the_lift_loses_the_load() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  b.full = true;
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_FULL, b.step(0, false));
+  TEST_ASSERT_FALSE(b.issued.valid);
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  b.full = false;
+  TEST_ASSERT_EQUAL(0, b.feed(0, 8));
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.next_seq());
+  b.feed(3100, 13);  // the next bag saves as usual
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL_UINT32(1, b.issued.seq);
+}
+
+// Rule 5: a bag outside every size is saved as it comes off too, as a miss: LOW or HIGH, never an
+// operator override.
+void test_lift_off_saves_a_miss_low_or_high() {
+  const int32_t misses[] = {2000, 3300};
+  for (int32_t w : misses) {
+    Lift b;
+    b.feed(0, 4);
+    b.feed(w, 13);
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, b.saver.waiting());
+    TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+    TEST_ASSERT_EQUAL(w, b.issued.value);
+    TEST_ASSERT_TRUE(b.saver.last_lift_off());
+    TEST_ASSERT_FALSE(b.saver.last_overridden());
+  }
+}
+
+// Rule 6: a Save tap saves the load on the scale at once, as before, the second-tap override too. A
+// tap that saves drops the pending load: that load is saved, and the scale must show 0 again.
+void test_lift_off_taps_save_as_before_and_drop_the_pending_load() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  b.feed(3140, 6);  // moved: steady for a tap (1.5 s), not yet for the wait
+  b.now += 10;
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.tap(3140));
+  TEST_ASSERT_EQUAL(3140, b.issued.value);  // the reading now, not the pending load
+  TEST_ASSERT_TRUE(b.issued.at == b.now);
+  TEST_ASSERT_FALSE(b.saver.last_lift_off());
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_ALREADY, b.saver.waiting());
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));  // lifted: nothing more
+  TEST_ASSERT_EQUAL_UINT32(2, b.saver.next_seq());
+  // Outside the limits: the first tap arms, the second saves as the operator's override.
+  b.feed(2000, 13);
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, b.tap(2000));
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.tap(2000));
+  TEST_ASSERT_TRUE(b.saver.last_overridden());
+  TEST_ASSERT_FALSE(b.saver.last_lift_off());
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));
+  // A tap does not ask whether it is a bag.
+  b.feed(1000, 5);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, b.tap(1000));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.tap(1000));
+  TEST_ASSERT_EQUAL(1000, b.issued.value);
+  // A tap on the 0 the pending bag came off with: the lift saves the bag.
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.tap(0));
+  TEST_ASSERT_EQUAL(3100, b.issued.value);
+  TEST_ASSERT_TRUE(b.saver.last_lift_off());
+}
+
+// Rule 7: dropped, never saved, when auto pack mode goes off or the board is a Writer. The board sets
+// lift-off on every reading: setting it on again keeps the pending load.
+void test_lift_off_a_writer_or_mode_off_drops_the_pending_load() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  b.saver.set_lift_off(true);
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  b.saver.set_lift_off(false);
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  TEST_ASSERT_FALSE(b.saver.lift_off());
+  b.saver.set_lift_off(true);
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.next_seq());
+  b.feed(3100, 13);
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  b.hold = WSOFT_SAVE_WRITER;
+  TEST_ASSERT_EQUAL(0, b.feed(3100, 1));
+  TEST_ASSERT_FALSE(b.saver.has_pending());
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));
+  b.hold = WSOFT_SAVE_NONE;
+  TEST_ASSERT_EQUAL(0, b.feed(0, 4));
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.next_seq());
+}
+
+// The notice while a pack waits to come off: LIFT, an info (no band on the screen). What stops a
+// save still wins, and the notice goes when the load moves or comes off.
+void test_lift_off_notice_says_lift_the_bag_off() {
+  Lift b;
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  b.feed(3100, 8);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  b.full = true;
+  b.feed(3100, 1);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_FULL, b.saver.waiting());
+  b.full = false;
+  b.hold = WSOFT_SAVE_NEED_PACKER;
+  b.feed(3100, 1);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, b.saver.waiting());
+  b.hold = WSOFT_SAVE_NONE;
+  b.feed(3100, 1);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  TEST_ASSERT_TRUE(b.saver.has_pending());
+  b.feed(3150, 1);  // it moves: not the load that waits any more
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, b.saver.waiting());
+  b.feed(3150, 12);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  b.feed(0, 1);
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, b.saver.waiting());
+  TEST_ASSERT_EQUAL_STRING("Lift to save", wsoft_save_result_text(WSOFT_SAVE_LIFT));
+  WsoftSaveNotice n;
+  TEST_ASSERT_TRUE(wsoft_save_notice(WSOFT_SAVE_LIFT, &n));
+  TEST_ASSERT_EQUAL_STRING("LIFT", n.code);
+  TEST_ASSERT_EQUAL_STRING("LIFT THE BAG OFF", n.title);
+  TEST_ASSERT_EQUAL_STRING("It saves when it comes off", n.detail);
+  TEST_ASSERT_EQUAL(WSOFT_NOTICE_INFO, n.level);
+  // Last in the list: the Writer feed sends these as numbers, and an older Writer shows nothing for 16.
+  TEST_ASSERT_EQUAL(16, (int)WSOFT_SAVE_LIFT);
+  TEST_ASSERT_EQUAL(15, (int)WSOFT_SAVE_NO_BAGS);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_kg_text_for_each_unit);
@@ -697,5 +1136,19 @@ int main(int, char **) {
   RUN_TEST(test_alarm_test_switch_lets_a_save_through_the_alarm);
   RUN_TEST(test_json_marks_a_weighing_saved_through_an_alarm);
   RUN_TEST(test_save_notice_copy_keeps_title_buf_bound);
+  RUN_TEST(test_lift_off_is_off_by_default);
+  RUN_TEST(test_lift_off_saves_a_steady_bag_when_it_comes_off);
+  RUN_TEST(test_lift_off_counts_down_to_the_pending_load);
+  RUN_TEST(test_lift_off_the_last_steady_weight_wins);
+  RUN_TEST(test_lift_off_a_quick_lift_saves_the_last_steady_weight);
+  RUN_TEST(test_lift_off_a_newer_bag_that_cannot_be_saved_drops_the_pending_load);
+  RUN_TEST(test_lift_off_a_load_that_is_not_a_bag_never_waits);
+  RUN_TEST(test_lift_off_nothing_at_the_zero_stops_the_save);
+  RUN_TEST(test_lift_off_a_zero_without_a_live_signal_is_not_the_lift);
+  RUN_TEST(test_lift_off_a_full_outbox_at_the_lift_loses_the_load);
+  RUN_TEST(test_lift_off_saves_a_miss_low_or_high);
+  RUN_TEST(test_lift_off_taps_save_as_before_and_drop_the_pending_load);
+  RUN_TEST(test_lift_off_a_writer_or_mode_off_drops_the_pending_load);
+  RUN_TEST(test_lift_off_notice_says_lift_the_bag_off);
   return UNITY_END();
 }

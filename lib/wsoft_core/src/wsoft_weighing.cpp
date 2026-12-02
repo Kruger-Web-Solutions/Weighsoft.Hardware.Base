@@ -124,7 +124,7 @@ WsoftAlarmGate wsoft_alarm_test_gate(bool alarm, bool test_on, bool approval_on)
 
 WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save, bool save_requested,
                                            bool queue_full, TradeWeight *issued, WsoftSaveResult hold,
-                                           WsoftHiloState hilo) {
+                                           WsoftHiloState hilo, bool bag) {
   if (issued) *issued = TradeWeight();
   // Stability exactly as TradeEngine: fresh readings within stable_range of each other for
   // stable_ms (0 / 0 = unchanged for TRADE_STABLE_MS, the rule before 23 Nov 2026).
@@ -145,6 +145,7 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   if (hold == WSOFT_SAVE_WRITER) {
     moving_ = false;
     armed_ = false;
+    has_pending_ = false;  // a Writer never saves: a load waiting to come off is dropped (Hub ADR 0013)
     waiting_ = WSOFT_SAVE_WRITER;
     return save_requested ? WSOFT_SAVE_WRITER : WSOFT_SAVE_NONE;
   }
@@ -169,6 +170,8 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   bool loaded = r.linked && r.fresh && r.value > 0;
   bool same_as_saved = last_.valid && r.value == last_.value && r.decimals == last_.decimals && r.unit == last_.unit;
   bool outside = hilo == WSOFT_HILO_LOW || hilo == WSOFT_HILO_HIGH;
+  // Lift-off mode: the still period of this reading already gave the pending load.
+  bool qualified = lift_off_ && has_pending_ && pending_since_ == unchanged_since_;
 
   // The notice: the real reason, not just the first check that failed. A load that has not
   // been off the scale is the reason even while it still moves (9 Nov 2026: the Edge said
@@ -188,16 +191,64 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   else if (!loaded) waiting_ = WSOFT_SAVE_NONE;
   else if (queue_full) waiting_ = WSOFT_SAVE_FULL;
   else if (blocked == WSOFT_SAVE_BELOW_MIN) waiting_ = blocked;
+  else if (qualified && pending_state_ == WSOFT_HILO_PASS) waiting_ = WSOFT_SAVE_LIFT;
   else if (blocked == WSOFT_SAVE_NONE && outside) waiting_ = WSOFT_SAVE_OUT_OF_LIMITS;
   else if (moving_ && r.now_ms - moving_since_ >= WSOFT_MOVING_NOTICE_MS) waiting_ = WSOFT_SAVE_NOT_STABLE;
   else waiting_ = WSOFT_SAVE_NONE;
 
+  // Lift-off (Hub ADR 0013): the scale shows 0, so the pending load came off. It is saved now with
+  // its own weight and time, whatever holds the scale now: that was checked when it qualified. A 0
+  // with no live signal is never a lift-off. This 0 is the one the next load needs (seen_empty_).
+  if (lift_off_ && has_pending_ && r.linked && r.fresh && r.value <= 0) {
+    has_pending_ = false;
+    armed_ = false;
+    if (queue_full) return WSOFT_SAVE_FULL;  // no room: the load is lost (the caller logs it)
+    TradeWeight w = pending_;
+    w.valid = true;
+    w.seq = next_seq_++;
+    last_ = w;
+    last_overridden_ = false;
+    last_lift_off_ = true;
+    waiting_ = WSOFT_SAVE_NONE;
+    if (issued) *issued = w;
+    return WSOFT_SAVE_SAVED;
+  }
+
   // Auto save waits for auto_save_ms_ of stillness (WSOFT_AUTO_SAVE_MS unless set); the screen
   // counts the seconds down.
   uint32_t still_ms = r.now_ms - unchanged_since_;
-  bool auto_ready = auto_save && new_load && loaded && !outside && !queue_full && hold == WSOFT_SAVE_NONE &&
-                    (blocked == WSOFT_SAVE_NONE || blocked == WSOFT_SAVE_NOT_STABLE);
+  bool can_save = !queue_full && hold == WSOFT_SAVE_NONE &&
+                  (blocked == WSOFT_SAVE_NONE || blocked == WSOFT_SAVE_NOT_STABLE);
+  // Lift-off mode: a bag on the scale whose still period has not given the pending load yet.
+  bool bag_due = lift_off_ && auto_save && new_load && loaded && bag && hilo != WSOFT_HILO_NONE && !qualified;
+  // Lift-off mode counts down to the moment the load qualifies, LOW and HIGH too.
+  bool auto_ready = lift_off_ ? bag_due && can_save : auto_save && new_load && loaded && !outside && can_save;
   if (auto_ready && still_ms < auto_save_ms_) countdown_ = (int)((auto_save_ms_ - still_ms + 999) / 1000);
+
+  // Lift-off mode never saves by itself here: a bag still for the wait becomes the pending load
+  // (it replaces an older one: the last steady weight wins), saved when it comes off (above).
+  if (lift_off_ && !save_requested) {
+    if (bag_due && still_ms >= auto_save_ms_) {
+      if (blocked == WSOFT_SAVE_NONE && !queue_full) {
+        has_pending_ = true;
+        pending_ = TradeWeight();
+        pending_.valid = true;
+        pending_.value = r.value;
+        pending_.decimals = r.decimals;
+        pending_.unit = r.unit;
+        pending_.at = r.now_unix;
+        pending_state_ = hilo;
+        pending_since_ = unchanged_since_;
+        pending_gen_++;
+        if (waiting_ == WSOFT_SAVE_NONE && hilo == WSOFT_HILO_PASS) waiting_ = WSOFT_SAVE_LIFT;
+      } else if (blocked != WSOFT_SAVE_NOT_STABLE) {
+        // The bag on the scale now cannot be saved (not just "not steady yet"): an older weight
+        // never stands in for it. If the block clears while it is still on and still, it qualifies.
+        has_pending_ = false;
+      }
+    }
+    return WSOFT_SAVE_NONE;
+  }
 
   if (!save_requested && !(auto_save && new_load)) return WSOFT_SAVE_NONE;
   if (!save_requested && still_ms < auto_save_ms_) return WSOFT_SAVE_NONE;
@@ -232,10 +283,17 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   w.at = r.now_unix;
   last_ = w;
   last_overridden_ = overridden;
+  last_lift_off_ = false;
+  has_pending_ = false;  // this load is saved; lift-off mode: the scale must show 0 again
   seen_empty_ = false;
   waiting_ = WSOFT_SAVE_ALREADY;  // saved: the load still on the scale is this one
   if (issued) *issued = w;
   return WSOFT_SAVE_SAVED;
+}
+
+void WsoftWeighingSaver::set_lift_off(bool on) {
+  lift_off_ = on;
+  if (!on) has_pending_ = false;
 }
 
 void WsoftWeighingSaver::set_auto_save_ms(uint32_t ms) {
@@ -264,6 +322,7 @@ const char *wsoft_save_result_text(WsoftSaveResult result) {
     case WSOFT_SAVE_ALARM: return "Scale alarm";
     case WSOFT_SAVE_NEED_PACKER: return "Tap packer name";
     case WSOFT_SAVE_NO_BAGS: return "No bags left";
+    case WSOFT_SAVE_LIFT: return "Lift to save";
   }
   return "";
 }
@@ -364,6 +423,12 @@ bool wsoft_save_notice_unit(WsoftSaveResult result, const char *unit_label, Wsof
       dynamic_title = true;
       break;
     }
+    case WSOFT_SAVE_LIFT:
+      n.code = "LIFT";
+      n.title = "LIFT THE BAG OFF";
+      n.detail = "It saves when it comes off";
+      n.level = WSOFT_NOTICE_INFO;
+      break;
   }
   if (!dynamic_title && n.title[0] == 0) return false;
   if (out) {
