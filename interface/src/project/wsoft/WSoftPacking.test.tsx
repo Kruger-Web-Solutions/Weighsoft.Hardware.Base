@@ -60,7 +60,11 @@ test('shows the sizes the Hub set, lightest first, with the packs counted, the p
   const text = container.textContent ?? '';
   expect(text).toContain('Pack sizes');
   expect(text).toContain('Auto pack sizes: ON');
-  expect(text).toContain('Each steady load inside a size saves by itself and counts once.');
+  expect(text).toContain(
+    'Each steady load inside a size saves by itself. The scale must read 0 between bags. ' +
+      'A bag lifted off and put back counts again.'
+  );
+  expect(text).not.toContain('counts once');
   expect(rows().map((row) => row.querySelector('strong')?.textContent)).toEqual(['BAG1KG', 'BAG3KG', 'BAG5KG']);
   expect(rows()[0].textContent).toBe('BAG1KG1 kg bag0.980–1.050 kgtarget 1.000 kg120');
   expect(rows()[2].textContent).toBe('BAG5KG5 kg bag4.950–5.150 kgtarget 5.000 kg7');
@@ -68,8 +72,18 @@ test('shows the sizes the Hub set, lightest first, with the packs counted, the p
   expect(rows().map((row) => row.classList.contains('Mui-selected'))).toEqual([false, true, false]);
   expect(text).toContain('Current size: BAG3KG (3 kg bag)');
   expect(text).toContain('Steady time: 3 s. How long the weight must stand still before it counts.');
-  expect(text).toContain('Who packs here: Thandi (P001)');
+  expect(text).toContain(
+    'Who packs here: Thandi (P001). The scale puts this packer on every weighing it saves, also with auto pack ' +
+      'sizes off. A packer who signs in on the scale\'s screen comes first.'
+  );
   expect(text).toContain('Last fetched from the Hub: 12 s ago.');
+});
+
+test('sizes with nobody set: "Nobody", and no packer help', async () => {
+  await render({ ...HUB_SET, packer: null });
+  const text = container.textContent ?? '';
+  expect(text).toContain('Who packs here: Nobody');
+  expect(text).not.toContain('puts this packer');
 });
 
 test('nothing set: one line that says where pack sizes are set, and no table', async () => {
@@ -91,6 +105,8 @@ test('a packer with no sizes is still shown: the Hub stamps it on every save', a
     last_ok_s: 5, hub_has_packing: true
   });
   expect(container.textContent).toContain('Who packs here: Thandi (P001)');
+  // Auto is off here, and the packer still goes on every save: the card says so.
+  expect(container.textContent).toContain('also with auto pack sizes off');
   expect(container.querySelector('table')).toBeNull();
 });
 

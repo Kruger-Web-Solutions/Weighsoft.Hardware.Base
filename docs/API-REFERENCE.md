@@ -825,7 +825,8 @@ The other W-Soft board routes are listed on the board's Information tab and desc
 mirrored in `interface/src/project/wsoft/types.ts`. This section covers the pack sizes a Hub sets for
 one scale: up to 8 Hub products with their own limits, an auto switch, a steady time and who packs
 there. The board picks the size whose limits hold each steady load, saves it by itself and counts it.
-Off on every scale until an admin switches it on at the Hub. Every W-Soft board.
+Off on every scale until an admin switches it on at the Hub. One part works with the switch off: a packer
+set in "Who packs here" goes on the scale's saves (see Behavior). Every W-Soft board.
 
 #### GET /rest/wsoftPacking
 
@@ -860,33 +861,55 @@ Pack sizes card shows this.
 - `auto`: the Hub's switch ("Count pack sizes automatically")
 - `steady_s`: seconds (1 to 9) the weight must stand still before the board saves it by itself
 - `sizes`: at most 8, in the Hub's order, limits in whole grams (`1 <= low_g <= target_g <= high_g <= 99999999`);
-  no two ranges share a gram. `count` = packs this board saved in that size since it started (RAM only;
-  the Hub's reports keep every pack)
-- `packer`: who packs here, set on the Hub; `null` = nobody
+  no two ranges share a gram. `count` = packs this board saved in that size since it started, overrides
+  included (RAM only; the Hub's reports keep every pack)
+- `packer`: who packs here, set on the Hub; `null` = nobody. Used with `auto` off too (see Behavior)
 - `current`: code of the size the board picked for the weight now; `null` when none
 - `last_ok_s`: seconds since the last good fetch from the Hub; `null` when none since the board started
-- `hub_has_packing`: `false` after the Hub answered 401, 403 or 404 (a Hub without pack sizes); the board
-  asks again after 10 minutes
+- `hub_has_packing`: `false` after the Hub answered 401, 403 or 404. A Hub without pack sizes answers 403
+  (`MISSING_REQUEST_HEADER`). The board asks again after 10 minutes
 
 **Behavior**:
 
 - In auto pack mode each reading takes the first size whose `low_g`..`high_g` holds the net weight (limits
   included, the same exact maths as a Hi-Lo check). With none, it takes the size with the nearest target
-  (a tie goes to the earlier size), which is then LOW or HIGH: the light shows orange or red and nothing saves.
-- The light, the relays, the screen and the save all use that one pick.
+  (a tie goes to the earlier size), which is then LOW or HIGH: the light shows orange or red and auto save
+  waits.
+- A load outside every size can still be saved by hand. A second Save tap within 5 s on the same weight (on
+  the board's screen, on its web page through `POST /rest/wsoftSave`, or on a Writer) saves it as an operator
+  override. It is stamped with the nearest size's code, `state` `LOW` or `HIGH` and
+  `tolerance.operator_override: true`. This board's `count` and the Hub's reports (daily and packers) count it
+  under that size, marked as an override.
+- On this board the light, the relays, the screen, the Control room and the save all use that one pick.
+- A Writer does not. It follows the feed's `product`, which stays the weigh board's Hi-Lo pick (or none). So in
+  auto pack mode a Writer shows the Hi-Lo product, not the pack size. Do not use a Writer as the packer's light.
+- The light and the relays show the weight zone only, not a stopped save. A steady pack inside a size shows
+  green but is not counted while its save is stopped by: no packer or no bags left (bag tracking on), 32 packs
+  waiting to be sent (Wi-Fi or Hub down), no clock (a restart with no internet time and no Hub), or no 0 on
+  the scale since the last save. The signs are the board's web page (Live tab), the Hub's Control room while
+  the board reaches the Hub, and the Hub's IDLE warning after 10 minutes with no weighing (OFFLINE when the
+  board cannot reach the Hub).
 - A steady weight inside a size saves by itself after `steady_s`, also with the Auto save switch off. All other
-  save rules stay: the scale must show 0 between bags, so one bag counts once.
+  save rules stay. The scale must read 0 between bags. That does not make one bag count once: a counted bag
+  lifted off until the scale reads 0 and put back counts again. Where packs pay a bonus, switch bag tracking
+  on: each count uses one of the packer's issued bags, so a bag counted twice shows as overpacked in the
+  Hub's packers report.
 - While it is on it wins over the picked Hi-Lo product and over the board's own Pack-Size Auto-Save (Settings).
   With it off, both work as before.
+- The packer works with the switch off too. A packer set in "Who packs here" is stamped on every save
+  (`packer_id` / `packer_name`). With bag tracking on, a packer signed in on the screen comes first; the Hub's
+  packer stands in when nobody is, so saves no longer stop for "Tap packer name". The strip and the PACKER
+  tile still show only a packer signed in on the screen; the packer list marks the Hub's packer ACTIVE, so a
+  tap on "NO BAGS LEFT" shows whose bags ran out.
 
 #### Hub pull: POST /api/v1/ingest/packing (contract P1)
 
 How the board fetches its pack sizes. The board asks; the Hub never connects to the board.
 
 - **When**: once the Hub is online after a start, then 60 s after a good answer, 15 s after a failure, and
-  10 minutes after a 401, 403 or 404. A Hub without this route answers through its login wall, so that is
-  how the board learns the Hub has no pack sizes; it logs `HUB packing not on this Hub (status=N), retry in 10 min`
-  once per back-off.
+  10 minutes after a 401, 403 or 404. A Hub without this route answers 403 `MISSING_REQUEST_HEADER` (its
+  login wall wants a header that boards never send), so that is how the board learns the Hub has no pack
+  sizes; it logs `HUB packing not on this Hub (status=403), retry in 10 min` once per back-off.
 - **Request**: signed like every board request (prefix `scale-models-hub-v1`, headers `X-ScaleModels-Key-Id`,
   `X-ScaleModels-Timestamp`, `X-ScaleModels-Nonce`, `X-ScaleModels-Signature`), `Content-Type: application/json`,
   body exactly `{}`. The Hub refuses any other body (400 `INVALID_PACKING_REQUEST`).
@@ -909,15 +932,17 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
   (`[A-Za-z0-9_.-]{1,32}`) and `name` (a long name is cut, never refused). Anything else and the whole answer is
   refused; the board keeps what it had.
 - **Kept**: in NVS namespace `packing` (keys `ver` and `cfg`), written only when it changed, so the sizes keep
-  working while the Hub is away.
+  working while the Hub is away. A pairing change wipes it, the Hub's packer and the counts too: Connect or
+  Disconnect on the board's Hub page, `HUB SAVE` with a pairing code over USB, or `HUB CLEAR` over USB. The
+  board restarts with nothing set until its Hub answers a pull.
 - **On the weighing**: no new keys. The size rides in the existing `hi_lo` block (`product_code` = the size's code,
   with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
   The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, a packer signed in on the
-  board's screen wins; otherwise the Hub's packer is used.
+  board's screen wins; otherwise the Hub's packer is used, also with `auto` off.
 - **Golden vector**: `test/test_wsoft_packing/hub-packing-v1-fixtures.json`, byte-identical with the Hub's
   `server/test/fixtures/hub-packing-v1-fixtures.json`. Never regenerate it.
 - **Old and new**: an old board never sends this request, and its other exchanges with the Hub did not change. A
-  new board on an old Hub gets 401, 403 or 404 and asks again after 10 minutes.
+  new board on an old Hub gets 403 (`MISSING_REQUEST_HEADER`) and asks again after 10 minutes.
 
 ## WebSocket Endpoints
 

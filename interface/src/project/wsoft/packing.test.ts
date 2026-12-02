@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
-  ageText, currentText, fetchText, FETCH_STALE_S, headline, HUB_WITHOUT_PACKING, NOTHING_SET, packerText, rangeText,
-  sortedSizes, stateWords, targetText
+  ageText, currentText, fetchText, FETCH_STALE_S, headline, HUB_WITHOUT_PACKING, NOTHING_SET, PACKER_HELP, packerText,
+  rangeText, sortedSizes, stateWords, targetText
 } from './packing';
 import { WSoftPacking, WSoftPackingSize } from './types';
 
@@ -67,10 +67,13 @@ describe('pack size state words', () => {
     expect(headline(switchedOnNoSize)).toBe('Auto pack sizes: OFF');
   });
 
-  it('says what the scale does while it counts', () => {
+  it('says what the scale does while it counts, and never promises one count per bag', () => {
+    // The saver takes a new load after any reading of 0 or less, so a bag lifted off and put back counts again.
     expect(stateWords(HUB_SET)).toBe(
-      'Each steady load inside a size saves by itself and counts once. The scale must show 0 before the next bag.'
+      'Each steady load inside a size saves by itself. The scale must read 0 between bags. ' +
+        'A bag lifted off and put back counts again.'
     );
+    expect(stateWords(HUB_SET)).not.toContain('counts once');
   });
 
   it('says where pack sizes are set when the scale holds none', () => {
@@ -99,6 +102,13 @@ describe('who packs here and the size now', () => {
   it('names the packer the Hub set, or nobody', () => {
     expect(packerText(HUB_SET.packer)).toBe('Thandi (P001)');
     expect(packerText(null)).toBe('Nobody');
+  });
+
+  it('says the packer goes on every save, also with auto off, unless someone signs in on the screen', () => {
+    expect(PACKER_HELP).toBe(
+      'The scale puts this packer on every weighing it saves, also with auto pack sizes off. ' +
+        'A packer who signs in on the scale\'s screen comes first'
+    );
   });
 
   it('names the size picked for the weight now', () => {

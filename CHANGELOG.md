@@ -13,20 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Hub's page for the scale an admin picks up to 8 pack sizes (Hub products with their own limits,
   e.g. 1, 3 and 5 kg bags), switches "Count pack sizes automatically" on, and sets the steady time
   (1 to 9 s) and who packs there. The board fetches that once a minute with a new signed
-  `POST /api/v1/ingest/packing` (answer signed under `scale-models-hub-packing-v1` and read
-  strictly: an unknown key or two overlapping sizes and nothing changes) and keeps it in flash
-  (NVS `packing`). While it is on, each reading takes the size whose limits hold the net weight
-  (else the nearest size, LOW or HIGH), so the light, the relays, the screen and the save agree. A
-  steady weight inside a size saves by itself after the steady time, also with Auto save off; the
-  weighing carries the size in its `hi_lo` block (`tolerance.source` `"hub-packing-v1"`) and the
-  packer in `packer_id` / `packer_name`. It wins over the picked Hi-Lo product and over the
-  board's own Pack-Size Auto-Save. The scale must still show 0 between bags. The Live tab has a
-  read-only Pack sizes card (`GET /rest/wsoftPacking`): the sizes, packs per size since the
-  start, who packs here and the last fetch. Nothing changes on a board until an admin switches it
-  on at the Hub, and a Hub without pack sizes (401, 403 or 404) is asked again after 10 minutes.
-  Host tests `test_wsoft_packing` (shared vector `hub-packing-v1`), `test_wsoft_weighing`,
-  `test_wsoft_hilo`, `test_wsoft_packers`; web tests `packing.test.ts`, `WSoftPacking.test.tsx`.
-  Docs: `docs/API-REFERENCE.md`. Not tried on a board yet.
+  `POST /api/v1/ingest/packing` and keeps it in flash (NVS `packing`); a pairing change or
+  `HUB CLEAR` clears it. While it is on, each reading takes the size whose limits hold the
+  net weight (else the nearest size, LOW or HIGH) for the board's light, relays, screen and save;
+  a Writer keeps following the Hi-Lo pick. A steady weight inside a size saves by itself after the
+  steady time, also with Auto save off. Outside every size auto save waits, but a second Save tap
+  within 5 s still saves it as an override under the nearest size. The weighing carries the size
+  in its `hi_lo` block (`tolerance.source` `"hub-packing-v1"`) and the packer in `packer_id` /
+  `packer_name`. It wins over the picked Hi-Lo product and the board's own Pack-Size Auto-Save.
+  The scale must read 0 between bags; a bag put back after that counts again. The light shows the
+  weight zone only, not a stopped save (open owner question). The Live tab has a read-only Pack sizes
+  card (`GET /rest/wsoftPacking`). Off until an admin switches it on at the Hub, but a packer set
+  there goes on saves even with it off. A Hub without pack sizes answers 403 and is asked again
+  after 10 minutes. Host tests `test_wsoft_packing` (shared vector `hub-packing-v1`),
+  `test_wsoft_weighing`, `test_wsoft_hilo`, `test_wsoft_packers`; web tests `packing.test.ts`,
+  `WSoftPacking.test.tsx`. Docs: `docs/API-REFERENCE.md`, `docs/missions/2026-12-01-auto-pack-sizes.md`.
+  Not tried on a board yet.
 - **W-Soft: pick the HX711 load cell pins on the Settings tab** (Rhyno, 1 Dec 2026). With
   "Weight comes from" set to Load cell, two lists pick the DT and SCK GPIO pins. Each board only
   offers pins that are safe and free on it (`lib/wsoft_core/src/wsoft_loadcell_pins.*`: S3 skips

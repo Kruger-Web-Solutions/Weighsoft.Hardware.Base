@@ -4,7 +4,7 @@ import { Box, Paper, Table, TableBody, TableCell, TableHead, TableRow, Typograph
 
 import * as WSoftApi from './api';
 import {
-  currentText, fetchText, headline, packerText, rangeText, sortedSizes, stateWords, STEADY_HELP, targetText
+  currentText, fetchText, headline, PACKER_HELP, packerText, rangeText, sortedSizes, stateWords, STEADY_HELP, targetText
 } from './packing';
 import { WSoftPacking as Packing } from './types';
 
@@ -92,7 +92,9 @@ const WSoftPacking: FC = () => {
               Steady time: <strong>{packing.steady_s} s</strong>. {STEADY_HELP}.
             </Typography>
           )}
-          <Typography variant="body2">Who packs here: <strong>{packerText(packing.packer)}</strong></Typography>
+          <Typography variant="body2">
+            Who packs here: <strong>{packerText(packing.packer)}</strong>{packing.packer ? `. ${PACKER_HELP}.` : ''}
+          </Typography>
           {sizes.length > 0 && (
             <Typography variant="body2">Current size: <strong>{currentText(packing)}</strong></Typography>
           )}

@@ -62,7 +62,8 @@ Board (`Weighsoft.Hardware.Base`):
 5. Core changes: the saver's wait becomes a value (1 to 9 s, default 3 s); the `hi_lo` stamp can say
    `"hub-packing-v1"`; the packer hold can use the Hub's packer.
 6. `lib/wsoft_esp/src/packing.*` and `hub.cpp`: the pull (60 s; 15 s after a failure; 10 minutes after
-   401, 403 or 404), kept in NVS `packing`, packs counted per size since the start.
+   401, 403 or 404, and an old Hub answers 403), kept in NVS `packing` (cleared by a pairing change or
+   `HUB CLEAR`), packs counted per size since the start.
 7. `wsoft_screen.cpp`, `weighings.cpp`, `packers.cpp`: one pick per reading feeds the saver, the stamp, the
    relays and the light, the screen and the Control Room. In auto pack mode a steady weight inside a size
    saves by itself after the steady time.
@@ -73,20 +74,37 @@ Board (`Weighsoft.Hardware.Base`):
 ## Safety (best practice)
 
 - Off on every scale until an admin switches it on at the Hub. With it off, saves, Auto save, the light and
-  the Pack-Size Auto-Save work exactly as before.
+  the Pack-Size Auto-Save work as before, with one exception: a packer set in "Who packs here" is stamped
+  on every save. With bag tracking on, a packer signed in on the screen comes first; the Hub's packer
+  stands in when nobody is, so saves no longer stop for "Tap packer name".
 - No key is added to any existing exchange, so old boards and old Hubs keep working. A Hub without the
-  route is asked again after 10 minutes, not every 15 s.
+  route answers 403 and is asked again after 10 minutes, not every 15 s.
 - The board checks the signature, then reads the answer strictly. A bad answer changes nothing; the last
-  good one stays in use, also after a restart.
+  good one stays in use, also after a restart. A pairing change clears the sizes and the Hub's packer:
+  Connect or Disconnect on the board's Hub page, `HUB SAVE` with a pairing code over USB, or `HUB CLEAR`.
 - Two sizes may not share a gram: refused at the Hub when the sizes are set, left out at every pull if
   the limits were changed in Setup later, and refused again by the board. One weight belongs to one size
   at most.
-- One bag counts once: the scale must show 0 between loads (the rule we already have).
-- Only a weight inside a size saves. Outside every size the light shows orange or red and nothing is sent.
+- The scale must read 0 between bags (the rule we already have). That does not make one bag count once:
+  a counted bag lifted off until the scale reads 0 and put back counts again. Where packs pay a bonus,
+  switch bag tracking on: each count uses one of the packer's issued bags, so a bag counted twice shows as
+  overpacked in the Hub's packers report.
+- Auto save takes only a weight inside a size. Outside every size the light shows orange or red and auto
+  save waits. A second Save tap within 5 s on the same weight (on the screen, the web page or a Writer)
+  still saves it as an operator override, stamped with the nearest size's code. The Hub counts it under
+  that size, marked as an override.
 - The 1 kg trap: a 3 kg bag passes through 1 kg while it fills. A pause there for the whole steady time
   counts a 1 kg bag. The steady time is the guard; a longer one is the remedy (owner question 2).
-- Bag tracking keeps its stops: no packer or no bags left means no save. A board with no screen shows that
-  only on its light (owner question 5).
+- Bag tracking keeps its stops: no packer or no bags left means no save.
+- The light and the relays show the weight zone only, not a stopped save. When a save is stopped, a pack
+  inside a size still shows green and is not counted. A save is stopped by: no packer or no bags left
+  (bag tracking on), 32 packs waiting to be sent (Wi-Fi or Hub down), no clock (a restart with no
+  internet time and no Hub), or the scale has not read 0 since the last save. A board with no screen
+  shows this only on its web page (Live tab), on the Hub's Control room while it reaches the Hub, and as
+  the Hub's IDLE warning after 10 minutes with no weighing (OFFLINE when it cannot reach the Hub) (owner
+  question 7).
+- A Writer follows the weigh board's Hi-Lo pick, not the pack size. Do not use a Writer as the packer's
+  light.
 - Every other save rule stays (steady, alarm, clock, a full queue, blanking, Writer mode). Approval is not
   changed by this job (owner question 6).
 - The yellow board is short of memory: the new lists go on the heap once, no new large statics, and the hub
@@ -111,6 +129,7 @@ Board (`Weighsoft.Hardware.Base`):
 - A flash and bench run on a real headless board, then the yellow board and the Waveshare: needs
   Rhyno's go.
 - A bigger tower light on the relays (owner question 5).
+- A light that shows when a pack will not count (owner question 7).
 - Pack sizes per packer instead of per scale (owner question 1).
 - Recording a bag that fits no size as a "miss" (owner question 3).
 - Packer sign-in by phone (plan option B) or with a card reader or button (option C: needs pins from
@@ -125,14 +144,20 @@ The owner questions from the plan (section 9), with what this build does until J
 1. Who sets the sizes: per scale or per packer? **Built: per scale.**
 2. How do packers fill: bit by bit on the scale (the 1 kg trap), or fill first and then put the bag on?
    **Built: the steady time (1 to 9 s, 3 s to start) is the only guard.**
-3. A bag that fits no size: ignore it, or record it as a "miss"? **Built: not recorded.** Nothing saves;
-   the light shows orange or red.
+3. A bag that fits no size: ignore it, or record it as a "miss"? **Built: not recorded.** Auto save does
+   not save it; the light shows orange or red. A second Save tap within 5 s still saves it as an
+   override, stamped with the nearest size.
 4. Who is packing: start with option A, one packer per scale? **Built: option A**, set on the Hub's page
    for the scale.
 5. Is the small light on the board easy enough to see, or do sites need a tower light on the relays?
-   **Built: the light and relays we have follow the pick.** No tower light.
+   **Built: the light and relays we have follow the pick.** No tower light. They show the weight zone
+   only (question 7).
 6. Is this for trade (Approval ON), or only for packing counts? **Open.** Approval rules are unchanged and
    auto pack mode has not been tried with Approval ON.
+7. (New, from the review, 2 Dec 2026.) Should the light blink when a pack will not count? Today the light
+   shows the weight zone only. A pack inside a size shows green even when its save is stopped (no packer,
+   no bags left, 32 packs waiting to be sent, no clock, or no 0 since the last save), so the packer does
+   not know it was not counted. **Open. Built: no change.**
 
 Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), like the features since
 0.7.0. Decide the bump at release.

@@ -8,11 +8,19 @@ import { WSoftPacking, WSoftPackingPacker, WSoftPackingSize } from './types';
 /** The card's words when the scale holds no pack sizes. */
 export const NOTHING_SET = 'Pack sizes are set on the Hub, on this scale\'s page.';
 
-/** The card's words after the Hub answered 401, 403 or 404: a Hub without pack sizes. */
+/** The card's words after the Hub answered 401, 403 or 404. A Hub without pack sizes answers 403. */
 export const HUB_WITHOUT_PACKING = 'This Hub does not send pack sizes yet.';
 
 /** Same help as the Hub's "Steady time" box. */
 export const STEADY_HELP = 'How long the weight must stand still before it counts';
+
+/**
+ * After a packer the Hub set. The board stamps that packer on every save, auto on or off (lib/wsoft_esp
+ * weighings.cpp); with bag tracking on, a packer signed in on the screen's strip comes first (packers.cpp).
+ */
+export const PACKER_HELP =
+  'The scale puts this packer on every weighing it saves, also with auto pack sizes off. ' +
+  'A packer who signs in on the scale\'s screen comes first';
 
 /** The board fetches once a minute; after 3 minutes without a fetch the page says it uses the last one. */
 export const FETCH_STALE_S = 180;
@@ -39,7 +47,8 @@ export const stateWords = (packing: WSoftPacking): string => {
   }
   if (!hasSizes) return packing.auto ? `Switched on at the Hub, but no size reached the scale. ${NOTHING_SET}` : NOTHING_SET;
   if (!packing.active) return 'Switched off at the Hub: the scale keeps these sizes but does not count them.';
-  return 'Each steady load inside a size saves by itself and counts once. The scale must show 0 before the next bag.';
+  return 'Each steady load inside a size saves by itself. The scale must read 0 between bags. ' +
+    'A bag lifted off and put back counts again.';
 };
 
 /** "Thandi (P001)", or "Nobody" when the Hub set no packer for this scale. */
