@@ -84,10 +84,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   HIGH, no override, no bag used); an empty bag or an empty scoop (under half the nearest size) never
   counts. While it stands still, a pack that waits stays a pack, and a miss that waits is judged again
   when its Hi-Lo state changes (a top-up inside the RS485 stable range, new limits from the Hub). A
-  lost poll or a short signal gap with the same bag on keeps the bag that waits, with its weight and
-  time, and a hold since then does not drop it. An empty scoop left on after the bag came off shows
+  lost poll or a short signal gap keeps the bag that waits, with its weight and time, when the weight
+  comes back the same (within the RS485 stable range; exactly the same on a range of 0). While the
+  weight stays the same, a hold or an alarm since then never drops it, also when it stops a new verdict:
+  the bag is saved as it counted. An empty scoop left on after the bag came off shows
   TAKE THE LOAD OFF, a Save tap on it is refused, and the bag is saved at the 0. In auto pack mode the
-  notice for a bag outside every size says "Fix it or it counts as a miss" (screen and web page). Each
+  notice for a bag outside every size says "Fix it or it counts as a miss" (screen and web page); a
+  load that is not a bag gets no such notice, because it never counts. Each
   bag that waited and was dropped without a save is logged with the reason (`WEIGH lift-off: the bag
   that waited was dropped, not saved (...)`), in place of the old memory-full-only line. The packs per
   size and the misses are counted by `wsoft_packing_tally` (host-tested). The screen says READY IN 3,

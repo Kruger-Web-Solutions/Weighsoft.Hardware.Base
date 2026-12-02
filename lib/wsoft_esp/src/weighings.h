@@ -68,7 +68,8 @@ struct WeighingsInfo {
   WsoftSaveResult waiting;     // what stops a save right now (WsoftWeighingSaver::waiting)
   int countdown;               // seconds until auto save saves (WsoftWeighingSaver::countdown), 0 = none
   // Auto pack mode saves a bag as it comes off (WsoftWeighingSaver::lift_off, Hub ADR 0013), as of
-  // the last reading; false on a Writer. The web page's notice words depend on it.
+  // the last reading; false on a Writer. Feeds the status JSON notice words (/rest/wsoftStatus,
+  // /ws/wsoftStatus, MQTT). The screen and the web page's Live tab use packing_current().
   bool lift_off;
 };
 void weighings_info(WeighingsInfo *out);

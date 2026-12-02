@@ -375,14 +375,16 @@ static void packer_for(const PackersSaveMeta &judged, SaveContext *c) {
 }
 
 // Auto pack mode (Hub ADR 0013): the bag that waited to come off was dropped, not saved. The saver
-// drops it when lift-off goes off, on a Writer, with no room at the lift (a guard only: a bag waits
-// only while there is room), or when a newer weight stood still but cannot be saved (its notice
-// says why). Screen task only.
+// drops it when lift-off goes off, with no room at the lift (a guard only: a bag waits only while
+// there is room), or when a newer steady weight stood still but cannot be saved (its notice says
+// why). Screen task only.
 static void log_dropped_bag(WsoftSaveResult result, WsoftSaveResult hold) {
   char why[64];
   if (!saver.lift_off()) {
     snprintf(why, sizeof why, "auto pack mode is off or has no size for this weight");
   } else if (hold == WSOFT_SAVE_WRITER) {
+    // A guard only: a board is a Writer from boot (a role change restarts it), and the saver never
+    // keeps a bag waiting on a Writer.
     snprintf(why, sizeof why, "Writer mode");
   } else if (result == WSOFT_SAVE_FULL) {
     snprintf(why, sizeof why, "memory full");
