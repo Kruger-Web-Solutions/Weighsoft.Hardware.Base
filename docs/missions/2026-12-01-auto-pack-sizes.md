@@ -17,7 +17,7 @@ W-Soft and the Hub only, not Edge.
 | Base `.cursor/rules/software-versioning.mdc` | A new endpoint or page is a MINOR bump. Not bumped in this job (see Open points). |
 | Hub `CLAUDE.md` rules 2, 4, 6 and 10 | Weighings are an immutable mirror: the size and the packer come only from what the board stamps. The signing contract is byte-exact: a new response prefix and a golden vector, the codec untouched. Session routes need `X-Requested-With: hub`. Intel packet and ADR first (Hub commit `43287ef`). |
 | Hub ADR 0008 (board Hi-Lo) | Every board reads Hub answers strictly: an unknown key refuses the whole answer. So no key is added to the Hi-Lo, packers or commands answers; pack sizes travel on a new pull only. |
-| Hub ADR 0011 (packers and bags) | Bag tracking keeps its stops (no packer, no bags left). The Hub's packer is used only when no packer signed in on the board's screen. |
+| Hub ADR 0011 (packers and bags) | Bag tracking keeps its stops (no packer, no bags left). The Hub's packer is used only while nobody is signed in on the board's screen; with packers signed in there, one must be selected, as before. |
 | Project rules (Rhyno) | Off by default. Old board + new Hub and new board + old Hub keep working. Flashing only with Rhyno's go. Real SHAs only. |
 
 ## Code we already have
@@ -75,8 +75,9 @@ Board (`Weighsoft.Hardware.Base`):
 
 - Off on every scale until an admin switches it on at the Hub. With it off, saves, Auto save, the light and
   the Pack-Size Auto-Save work as before, with one exception: a packer set in "Who packs here" is stamped
-  on every save. With bag tracking on, a packer signed in on the screen comes first; the Hub's packer
-  stands in when nobody is, so saves no longer stop for "Tap packer name".
+  on every save. With bag tracking on, packers signed in on the screen come first (the one selected gets
+  the packs; none selected: "Tap packer name", as before). The Hub's packer stands in only while nobody
+  is signed in there, so on a screenless scale saves no longer stop for "Tap packer name".
 - No key is added to any existing exchange, so old boards and old Hubs keep working. A Hub without the
   route answers 403 and is asked again after 10 minutes, not every 15 s.
 - The board checks the signature, then reads the answer strictly. A bad answer changes nothing; the last
@@ -86,9 +87,9 @@ Board (`Weighsoft.Hardware.Base`):
   the limits were changed in Setup later, and refused again by the board. One weight belongs to one size
   at most.
 - The scale must read 0 between bags (the rule we already have). That does not make one bag count once:
-  a counted bag lifted off until the scale reads 0 and put back counts again. Where packs pay a bonus,
-  switch bag tracking on: each count uses one of the packer's issued bags, so a bag counted twice shows as
-  overpacked in the Hub's packers report.
+  a counted bag lifted off until the scale reads 0 and put back counts again. With bag tracking on, each
+  count uses one of the packer's issued bags, so a bag counted twice makes the scale stop one bag early (NO
+  BAGS LEFT) while the packer still holds an empty bag; the Hub's report does not flag it.
 - Auto save takes only a weight inside a size. Outside every size the light shows orange or red and auto
   save waits. A second Save tap within 5 s on the same weight (on the screen, the web page or a Writer)
   still saves it as an operator override, stamped with the nearest size's code. The Hub counts it under
@@ -101,10 +102,10 @@ Board (`Weighsoft.Hardware.Base`):
   (bag tracking on), 32 packs waiting to be sent (Wi-Fi or Hub down), no clock (a restart with no
   internet time and no Hub), or the scale has not read 0 since the last save. A board with no screen
   shows this only on its web page (Live tab), on the Hub's Control room while it reaches the Hub, and as
-  the Hub's IDLE warning after 10 minutes with no weighing (OFFLINE when it cannot reach the Hub) (owner
-  question 7).
-- A Writer follows the weigh board's Hi-Lo pick, not the pack size. Do not use a Writer as the packer's
-  light.
+  the Hub's IDLE warning after 10 minutes with no weighing, once it has saved one (OFFLINE when it cannot
+  reach the Hub) (owner question 7).
+- A Writer follows the weigh board's Hi-Lo pick, not the pack size; only its notice band follows the weigh
+  board's save messages, which come from the pack sizes. Do not use a Writer as the packer's light.
 - Every other save rule stays (steady, alarm, clock, a full queue, blanking, Writer mode). Approval is not
   changed by this job (owner question 6).
 - The yellow board is short of memory: the new lists go on the heap once, no new large statics, and the hub

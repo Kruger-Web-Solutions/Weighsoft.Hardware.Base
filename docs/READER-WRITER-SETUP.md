@@ -70,8 +70,10 @@ Notes:
 - Weighings still waiting for the Hub when a board becomes a Writer are still sent.
 - **Auto pack sizes** (Hub ADR 0012): the weigh board judges each load against the pack size it picks, but
   its feed's `product` stays its Hi-Lo pick (or none). So a Writer's screen, relays and light show the Hi-Lo
-  product, not the pack size. Do not use a Writer as the packer's light: use the weigh board's own light or
-  relays. See `docs/API-REFERENCE.md`, "W-Soft: pack sizes from the Hub".
+  product, not the pack size. Its notice band still shows the weigh board's save messages (outside limits, no
+  bags, no packer), and in auto pack mode those come from the pack sizes. Do not use a Writer as the packer's
+  light: use the weigh board's own light or relays. See `docs/API-REFERENCE.md`, "W-Soft: pack sizes from the
+  Hub".
 
 ## Known Bench Devices
 

@@ -882,25 +882,32 @@ Pack sizes card shows this.
   under that size, marked as an override.
 - On this board the light, the relays, the screen, the Control room and the save all use that one pick.
 - A Writer does not. It follows the feed's `product`, which stays the weigh board's Hi-Lo pick (or none). So in
-  auto pack mode a Writer shows the Hi-Lo product, not the pack size. Do not use a Writer as the packer's light.
+  auto pack mode a Writer shows the Hi-Lo product, not the pack size. Its notice band still shows the weigh
+  board's save messages (outside limits, no bags, no packer), and in auto pack mode those come from the pack
+  sizes. Do not use a Writer as the packer's light.
 - The light and the relays show the weight zone only, not a stopped save. A steady pack inside a size shows
   green but is not counted while its save is stopped by: no packer or no bags left (bag tracking on), 32 packs
   waiting to be sent (Wi-Fi or Hub down), no clock (a restart with no internet time and no Hub), or no 0 on
-  the scale since the last save. The signs are the board's web page (Live tab), the Hub's Control room while
-  the board reaches the Hub, and the Hub's IDLE warning after 10 minutes with no weighing (OFFLINE when the
-  board cannot reach the Hub).
+  the scale since the last save. The signs are the board's own screen (its notice band, on a board that has
+  one), its web page (Live tab), the Hub's Control room while the board reaches the Hub, and the Hub's IDLE
+  warning after 10 minutes with no weighing, once the scale has saved one (OFFLINE when the board cannot reach
+  the Hub).
 - A steady weight inside a size saves by itself after `steady_s`, also with the Auto save switch off. All other
   save rules stay. The scale must read 0 between bags. That does not make one bag count once: a counted bag
-  lifted off until the scale reads 0 and put back counts again. Where packs pay a bonus, switch bag tracking
-  on: each count uses one of the packer's issued bags, so a bag counted twice shows as overpacked in the
-  Hub's packers report.
+  lifted off until the scale reads 0 and put back counts again. With bag tracking on, each count uses one of
+  the packer's issued bags, so a bag counted twice makes the scale stop one bag early (NO BAGS LEFT) while the
+  packer still holds an empty bag. The Hub's report does not flag it: check for a spare empty bag when a
+  packer runs out early.
 - While it is on it wins over the picked Hi-Lo product and over the board's own Pack-Size Auto-Save (Settings).
   With it off, both work as before.
 - The packer works with the switch off too. A packer set in "Who packs here" is stamped on every save
-  (`packer_id` / `packer_name`). With bag tracking on, a packer signed in on the screen comes first; the Hub's
-  packer stands in when nobody is, so saves no longer stop for "Tap packer name". The strip and the PACKER
-  tile still show only a packer signed in on the screen; the packer list marks the Hub's packer ACTIVE, so a
-  tap on "NO BAGS LEFT" shows whose bags ran out.
+  (`packer_id` / `packer_name`). With bag tracking on, packers signed in on the screen come first: while
+  any is on the strip, the one selected there gets the packs, and with none selected (after a restart, or a
+  sign-out) the save waits for "Tap packer name" as before. The Hub's packer stands in only while nobody is
+  signed in on the screen (always, on a screenless scale), so those saves no longer stop for "Tap packer
+  name". The strip and the PACKER tile still show only a packer signed in on the screen; the packer list
+  marks the packer whose bags count ACTIVE (a tap on "NO BAGS LEFT" opens the list at its first page of 6: with
+  more packers, page on to find it).
 
 #### Hub pull: POST /api/v1/ingest/packing (contract P1)
 
@@ -929,16 +936,21 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
 - **Checks on the board**: the signature first, then a strict parse: exactly these four keys; `auto` true or false;
   `steady_s` a whole number 1 to 9; at most 8 sizes, each with the Hi-Lo product rules plus `1 <= low_g` and
   `high_g <= 99999999`; no code twice; no two ranges that share a gram; `packer` `null` or exactly `code`
-  (`[A-Za-z0-9_.-]{1,32}`) and `name` (a long name is cut, never refused). Anything else and the whole answer is
+  (`[A-Za-z0-9_.-]{1,32}`) and `name` (a long name is cut, never refused; a double quote, backslash or control
+  character in it is stamped as a single quote, a slash or a space). Anything else and the whole answer is
   refused; the board keeps what it had.
-- **Kept**: in NVS namespace `packing` (keys `ver` and `cfg`), written only when it changed, so the sizes keep
-  working while the Hub is away. A pairing change wipes it, the Hub's packer and the counts too: Connect or
-  Disconnect on the board's Hub page, `HUB SAVE` with a pairing code over USB, or `HUB CLEAR` over USB. The
-  board restarts with nothing set until its Hub answers a pull.
+- **Kept**: in NVS namespace `packing` (keys `ver`, `cfg` and `kid`, the pairing key id the answer was
+  signed for), written when it changed (or when the last write failed), so the sizes keep working while the Hub
+  is away. A pairing change wipes it, the Hub's packer and the counts too: Connect or Disconnect on the board's
+  Hub page, `HUB SAVE` with a pairing code over USB, or `HUB CLEAR` over USB. The board restarts with nothing
+  set until its Hub answers a pull. At every start the board also checks `kid` against its pairing: sizes from
+  another pairing (or none) are cleared, so they never come back, even if a wipe failed or a `HUB PAIR` was not
+  followed by `HUB SAVE`.
 - **On the weighing**: no new keys. The size rides in the existing `hi_lo` block (`product_code` = the size's code,
   with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
-  The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, a packer signed in on the
-  board's screen wins; otherwise the Hub's packer is used, also with `auto` off.
+  The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, the packer selected on the
+  board's screen wins (and with packers signed in there but none selected, the save waits for a tap);
+  otherwise the Hub's packer is used, also with `auto` off.
 - **Golden vector**: `test/test_wsoft_packing/hub-packing-v1-fixtures.json`, byte-identical with the Hub's
   `server/test/fixtures/hub-packing-v1-fixtures.json`. Never regenerate it.
 - **Old and new**: an old board never sends this request, and its other exchanges with the Hub did not change. A
