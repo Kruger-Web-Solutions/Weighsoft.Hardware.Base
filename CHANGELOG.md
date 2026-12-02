@@ -26,10 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   card (`GET /rest/wsoftPacking`). Off until an admin switches it on at the Hub, but a packer set
   there goes on saves even with it off; with bag tracking on, packers signed in on this scale still
   come first, also after the strip drops one for a 5-minute break while the Hub still has them signed
-  in here (none selected: "Tap packer name", as before). A Hub without pack sizes answers 403 and
-  is asked again after 10 minutes. Pack sizes in flash carry the pairing key id they were signed for:
-  a pairing change clears them, and a start with another pairing (or none) never uses them; their
-  version is written last, so a write cut short is never used either. A cut
+  in here (none selected: "Tap packer name", as before). The board remembers who signed in on this
+  scale in flash (NVS `packers`, key `local`), also a sign-in it checked itself while the Hub was
+  away, so a break or a restart never hands those packs to the Hub's packer; a screenless scale puts
+  a remembered packer back with `PACKER USE <code>`. A sign-out on this scale is now sent to the Hub
+  even when it happened while the Hub was away (before, it was lost: a Hub ADR 0011 gap), and until
+  the Hub has heard it, the Hub's "signed in here" for that packer is not believed. A Hub without
+  pack sizes answers 403 and is asked again after 10 minutes. Pack sizes are kept as one flash value
+  with the pairing key id they were signed for: a pairing change clears them, a start with another
+  pairing (or none) never uses them, and a failed or cut write keeps the last whole copy. A cut
   name (roster, products, packer) never ends in half a UTF-8 character. Host tests `test_wsoft_packing` (shared vector `hub-packing-v1`),
   `test_wsoft_weighing`, `test_wsoft_hilo`, `test_wsoft_packers`; web tests `packing.test.ts`,
   `WSoftPacking.test.tsx`. Docs: `docs/API-REFERENCE.md`, `docs/missions/2026-12-01-auto-pack-sizes.md`.

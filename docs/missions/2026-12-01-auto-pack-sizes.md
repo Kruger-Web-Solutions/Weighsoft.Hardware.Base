@@ -17,7 +17,7 @@ W-Soft and the Hub only, not Edge.
 | Base `.cursor/rules/software-versioning.mdc` | A new endpoint or page is a MINOR bump. Not bumped in this job (see Open points). |
 | Hub `CLAUDE.md` rules 2, 4, 6 and 10 | Weighings are an immutable mirror: the size and the packer come only from what the board stamps. The signing contract is byte-exact: a new response prefix and a golden vector, the codec untouched. Session routes need `X-Requested-With: hub`. Intel packet and ADR first (Hub commit `43287ef`). |
 | Hub ADR 0008 (board Hi-Lo) | Every board reads Hub answers strictly: an unknown key refuses the whole answer. So no key is added to the Hi-Lo, packers or commands answers; pack sizes travel on a new pull only. |
-| Hub ADR 0011 (packers and bags) | Bag tracking keeps its stops (no packer, no bags left). The Hub's packer is used only while nobody is signed in on the board's screen; with packers signed in there, one must be selected, as before. |
+| Hub ADR 0011 (packers and bags) | Bag tracking keeps its stops (no packer, no bags left). The Hub's packer is used only while nobody is signed in on this scale (screen or USB, also a sign-in the board checked itself with the Hub away); with packers signed in here, one must be selected, as before. |
 | Project rules (Rhyno) | Off by default. Old board + new Hub and new board + old Hub keep working. Flashing only with Rhyno's go. Real SHAs only. |
 
 ## Code we already have
@@ -76,9 +76,11 @@ Board (`Weighsoft.Hardware.Base`):
 - Off on every scale until an admin switches it on at the Hub. With it off, saves, Auto save, the light and
   the Pack-Size Auto-Save work as before, with one exception: a packer set in "Who packs here" is stamped
   on every save. With bag tracking on, packers signed in on this scale come first (the one selected gets
-  the packs; none selected: "Tap packer name", as before), also while the strip has dropped one after a
-  5-minute break and the Hub still has them signed in here. The Hub's packer stands in only while nobody
-  is signed in there, so on a screenless scale saves no longer stop for "Tap packer name".
+  the packs; none selected: "Tap packer name", as before), also after a 5-minute break or a restart, and
+  also for a sign-in the board checked itself while the Hub was away: the board remembers its own
+  sign-ins in flash until a sign-out here or a pull that shows the packer signed in elsewhere. The Hub's
+  packer stands in only while nobody is signed in there, so on a screenless scale saves no longer stop for
+  "Tap packer name".
 - No key is added to any existing exchange, so old boards and old Hubs keep working. A Hub without the
   route answers 403 and is asked again after 10 minutes, not every 15 s.
 - The board checks the signature, then reads the answer strictly. A bad answer changes nothing; the last
@@ -182,5 +184,18 @@ Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), 
   last (a write cut short is never used), an emptied namespace is nothing stored, and the boot choice is a
   core function (`wsoft_packing_boot`). Host tests 387 -> 391 (26 suites, plain and ASan + UBSan); the
   glue harnesses 111 + 78 checks. Each new test was red on `cf5dc7a` first.
-- Not done: no flash or bench run on a real headless board (needs Rhyno's go). Owner question 7 (should the
+- Round 4 (2 Dec): the board remembers every sign-in on this scale in flash (NVS `packers`, key `local`),
+  also one it checked offline, so a break or a restart never hands those packs to the Hub's packer; with a
+  packer set in "Who packs here", the strip gets them back at each pull and `PACKER USE` puts one back. A
+  sign-out here is queued for the Hub even while it is away (before, an offline sign-out never reached the
+  Hub, an ADR 0011 gap), and until a pull shows the Hub heard it, the Hub's "signed in here" is not
+  believed; after a restart the board asks again. Pack sizes are one NVS value (version, sizes, key id),
+  so a failed or cut write keeps the last whole copy (round 3 dropped it). The Hub's sign-out answer is no
+  longer applied (no caller ever passed one). Host tests 391 -> 396 (26 suites, plain and ASan + UBSan; 15
+  of 15 mutants of the new rules caught). Glue harnesses: 111 + 79 checks, plus 12 + 24 restart and Hub-away
+  checks on the real `packers.cpp` (the first 12 red on `d97a33d`) and 50 flash checks on the real
+  `packing.cpp` with a fake NVS (the failed-write case red first).
+- Not done: no flash or bench run on a real headless board (needs Rhyno's go). NVS room: the packer roster
+  (~9.9 KB), the bag outbox and the new `local` (530 B) and pack sizes (732 B) values share the NVS
+  partition (20 KB on the S3 and CYD tables); check `NVS used=... free=...` in the boot log on the bench. Owner question 7 (should the
   light show a held save?) is open. Known limit: the 1 kg trap.
