@@ -22,8 +22,9 @@
 // and that size replaces the Hi-Lo product for the save, the stamp, the relays, the light and the
 // screen. A load that stood still for the Hub's steady time is saved by itself when the bag comes
 // off the scale (Hub ADR 0013, weighings.cpp): inside a size as a pack, counted per size; outside
-// every size as a miss (LOW or HIGH), counted as too light or too heavy. Off by default: nothing changes until the Hub sends auto on with a size. The packer the Hub sets
-// is stamped on saved weighings (weighings.cpp, packers.cpp) whether auto is on or not.
+// every size as a miss (LOW or HIGH), counted as too light or too heavy (wsoft_packing_tally). Off
+// by default: nothing changes until the Hub sends auto on with a size. The packer the Hub sets is
+// stamped on saved weighings (weighings.cpp, packers.cpp) whether auto is on or not.
 
 #include <Arduino.h>
 
@@ -75,7 +76,8 @@ bool packing_current(WsoftHiloProduct *out);
 bool packing_assigned_packer(char *code, size_t code_size, char *name, size_t name_size);
 // Screen task: a weighing was saved in auto pack mode with this stamp. A pack (PASS, or outside the
 // limits by the operator's second tap) counts in its size; a miss (LOW or HIGH without an override,
-// Hub ADR 0013) counts as too light or too heavy. Since the board started (RAM only).
+// Hub ADR 0013) counts as too light or too heavy (the rule: wsoft_packing_tally, host-tested). Since
+// the board started (RAM only).
 void packing_on_saved(const WsoftHiloStamp &stamp);
 
 // Web page (GET /rest/wsoftPacking). Filled through a pointer: about 0.7 KB, so the caller keeps

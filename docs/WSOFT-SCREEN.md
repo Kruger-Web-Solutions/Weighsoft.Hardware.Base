@@ -16,12 +16,24 @@ Pictures of every test screen on both panels: [img/wsoft-screen](img/wsoft-scree
 | The band | Takes the trade row's place when needed, first match wins: a red save notice (nothing saves until the person acts), the Wi-Fi alert, a yellow save notice. Same words as the Edge and the web page |
 | Weight | `NET` or `NET (TARE)`, the net weight, the unit. `----` when the reading is blanked or no weight arrives. **The panel is yellow, green or red with the Hi-Lo relay zone** (LOW, OK, HIGH) and plain when the relays are off |
 | Hi-Lo | The word (`TOO LOW`, `OK`, `TOO HIGH`; else `WAITING`, `ALARM`, `NO PRODUCT`, `OUT OF RANGE`, `EMPTY`), the product and its target, the LOW / OK / HIGH bar with the marker and both limits |
-| Bottom | `GROSS` read-out (on a load cell board with no tare on: the **ZERO** button, with what the last tap did under it), **MENU**, **SAVE** with its result line (`SAVED #n`, `TAP AGAIN: SAVE`, `TAKE LOAD OFF`, `n TO SEND`, `AUTO SAVE ON`, `TAP TO SAVE`, `WRITER: NO SAVE`) |
+| Bottom | `GROSS` read-out (on a load cell board with no tare on: the **ZERO** button, with what the last tap did under it), **MENU**, **SAVE** with its result line (`SAVED #n`, `TAP AGAIN: SAVE`, `TAKE LOAD OFF`, `SAVING IN n`, `READY IN n` and `LIFT TO SAVE` in auto pack mode, `n TO SEND`, `AUTO SAVE ON`, `TAP TO SAVE`, `WRITER: NO SAVE`) |
 
 The weight panel and the word use `relay_zone()`, the zone the relays are driven with, so the
 screen and the relays always agree. The relays (and so the colour) are off unless a product is
 picked, the weight is live and above zero, and no alarm or blanking is on. The zone is judged
 on the net weight, like the saved weighing.
+
+Auto pack mode (the Hub's pack sizes with its auto switch on, Hub ADR 0013) saves a bag when it
+comes off the scale:
+
+- The bag must stand still for the Hub's steady time first. The SAVE line counts it down, for
+  example `READY IN 3`, 2, 1.
+- Then a bag inside a size says `LIFT TO SAVE`. The bag is saved when the scale shows 0.
+- A bag outside every size gets the yellow notice `OUTSIDE HI-LO LIMITS` with
+  `Fix it or it counts as a miss`. Fix it on the scale. If it stood still like that for the steady
+  time, it is saved as a miss when it comes off.
+- The bag came off, but an empty scoop stayed on: the red notice says `TAKE THE LOAD OFF`. A tap
+  on SAVE does not save the scoop. The bag is saved when the scale shows 0.
 
 ## 2. Wi-Fi
 
@@ -79,12 +91,16 @@ Both say what to do next to the word (Rhyno, 22 Nov 2026), with an arrow the way
 | Too low | TOO LOW  ADD MORE | arrow up |
 | Too high | TOO HIGH  REMOVE PRODUCT | arrow down |
 | Good, Auto save on | SAVING  IN 3, then IN 2, IN 1 | tick |
+| Good, auto pack mode | READY  IN 3, then IN 2, IN 1, then GOOD  LIFT IT OFF | tick |
 | Good and saved | DONE  TAKE IT OFF | tick |
 | Good, Auto save off or a Writer | GOOD  TAP SAVE | tick |
 
 Auto save counts down (Rhyno, 22 Nov 2026): the weight must stand still for 3 seconds
 (`WSOFT_AUTO_SAVE_MS`, it was 1), and every look shows SAVING IN 3, 2, 1 on the SAVE button.
-A tap on SAVE does not wait. The classic screen keeps its words (TOO LOW, OK, TOO HIGH). The words come from the model's
+A tap on SAVE does not wait. In auto pack mode (Hub ADR 0013) the count is until the bag counts:
+READY IN 3, 2, 1, then LIFT TO SAVE. The bag is saved when it comes off. There is no DONE after
+that save: the next load on the scale is the next bag. A tap on SAVE still saves at once, and
+then shows DONE. The classic screen keeps its words (TOO LOW, OK, TOO HIGH). The words come from the model's
 `word` and `hint`.
 
 On the Dial the weight takes a soft tint of its zone (yellow, green, red).
