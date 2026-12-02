@@ -885,7 +885,7 @@ Pack sizes card shows this.
   only, so a bigger bag lifted before it is full can count as a heavy miss of a smaller size.
 - A load outside every size can still be saved by hand. In auto pack mode a bag there gets the notice `OUTSIDE
   HI-LO LIMITS`, "Fix it or it counts as a miss" (on the screen and the web page; a load that is not a bag,
-  below, gets no notice because it never counts). A second Save tap within 5 s on
+  below, gets no such notice because it never counts by itself). A second Save tap within 5 s on
   the same weight (on the board's screen, on its web page through `POST /rest/wsoftSave`, or on a Writer) still
   saves it as an operator override: a pack saved by force. It is stamped with the nearest size's code, `state`
   `LOW` or `HIGH` and `tolerance.operator_override: true`. This board's `count` and the Hub's reports (daily
@@ -919,7 +919,8 @@ Pack sizes card shows this.
   from the Hub. The new verdict replaces it at once (a pack or a miss, with the time of that moment). A lost
   poll or a short signal gap keeps the bag that waits (the same weight, time and stamp) when the weight
   comes back the same: within the RS485 stable range, or exactly the same on RS232, a load cell or a range
-  of 0. A different weight is a new steady weight. While the weight stays the same, a hold that started since
+  of 0. A different weight is a new steady weight; "the same" is judged from where the scale settled, so one
+  noisy reading near the old weight never makes a bag that moved the same bag. While the weight stays the same, a hold that started since
   then (no packer, no bags left, an alarm) never drops the bag that waits, also when it stops a new verdict
   from replacing it: the bag is saved as it counted, unless the hold clears first while it is still on.
 - A bag outside every size (LOW or HIGH against the nearest size) that stood still is saved the same way, as
@@ -929,7 +930,7 @@ Pack sizes card shows this.
   stood still outside every size for `steady_s` and is then taken off to fix it counts as a miss, and the fixed
   bag counts again, as a pack, when it stands still.
 - Not a bag: a load inside no size and lighter than half the nearest size's target (an empty bag, an empty
-  scoop, a hand) never counts, gets no `OUTSIDE HI-LO LIMITS` notice (the light still shows its zone), and
+  scoop, a hand) never counts by itself, gets no `OUTSIDE HI-LO LIMITS` notice (the light still shows its zone), and
   never drops a bag that waits to come off. This is about a light load on
   its own, for example an empty scoop left on after the bag came off: the board then says TAKE THE LOAD OFF, a
   Save tap is refused, and the bag that waited is saved at the 0. Anything set down WITH a bag that waits is

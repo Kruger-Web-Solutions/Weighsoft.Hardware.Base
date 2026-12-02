@@ -175,15 +175,17 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   // again when the Hi-Lo state of the reading changes (a top-up inside the RS485 stable range, new
   // limits from the Hub): the new verdict replaces it at once, as today's auto save saved a load the
   // moment it turned PASS. A still period that restarted while the load did not move (a lost poll, a
-  // short signal gap; the reading is back within the stable range of the waiting weight) is the
-  // waiting load's own again: it keeps its weight, time and stamp. While the reading is the waiting
-  // load (within that range), nothing that holds the scale drops it: not a hold or an alarm that
+  // short signal gap; the still period began within the stable range of the waiting weight) is the
+  // waiting load's own again: it keeps its weight, time and stamp. In the waiting load's own still
+  // period (it counted in it, or it began within that range), nothing that holds the scale drops it: not a hold or an alarm that
   // started since, and not one that stops a new verdict from replacing it. It is saved as it
   // counted, unless the hold clears first and the new verdict replaces it.
   bool same_verdict = pending_state_ == WSOFT_HILO_PASS || hilo == pending_state_;
   bool same_load = false;
   if (lift_off_ && has_pending_ && r.linked && r.fresh && r.decimals == pending_.decimals && r.unit == pending_.unit) {
-    const int64_t off = (int64_t)r.value - (int64_t)pending_.value;
+    // Measured from where this still period began, so one noisy reading near the waiting weight
+    // cannot tie a bag that moved and settled elsewhere to it (third review round).
+    const int64_t off = (int64_t)motion_value_ - (int64_t)pending_.value;
     same_load = off <= range && off >= -range;
   }
   if (same_load && same_verdict) pending_since_ = unchanged_since_;
@@ -264,7 +266,7 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
         pending_since_ = unchanged_since_;
         pending_gen_++;
         if (waiting_ == WSOFT_SAVE_NONE && hilo == WSOFT_HILO_PASS) waiting_ = WSOFT_SAVE_LIFT;
-      } else if (blocked != WSOFT_SAVE_NOT_STABLE && !same_load) {
+      } else if (blocked != WSOFT_SAVE_NOT_STABLE && !same_load && pending_since_ != unchanged_since_) {
         // A newer steady weight (not the waiting load: outside its stable range) cannot be saved
         // (not just "not steady yet"): an older weight never stands in for it. If the block clears
         // while it is still on and still, it qualifies.

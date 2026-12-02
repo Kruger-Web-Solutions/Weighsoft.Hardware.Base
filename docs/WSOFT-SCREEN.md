@@ -32,7 +32,7 @@ comes off the scale:
 - A bag outside every size gets the yellow notice `OUTSIDE HI-LO LIMITS` with
   `Fix it or it counts as a miss`. Fix it on the scale. If it stood still like that for the steady
   time, it is saved as a miss when it comes off. An empty bag or scoop (under half the nearest
-  size) never counts, so it gets no notice; the light still shows its colour.
+  size) never counts by itself, so it gets no `OUTSIDE HI-LO LIMITS` notice; the light still shows its colour.
 - The bag came off, but an empty scoop stayed on: the red notice says `TAKE THE LOAD OFF`. A tap
   on SAVE does not save the scoop. The bag is saved when the scale shows 0.
 

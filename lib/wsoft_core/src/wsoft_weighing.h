@@ -141,13 +141,15 @@ class WsoftWeighingSaver {
   bool stable() const { return stable_; }
   // What stops a save right now, worked out on every update even when nobody tapped Save,
   // so the screen and the web page can show it big over the weight. NONE when a save (tap or
-  // Auto save) would go through, or the scale is simply empty. Priority, first wins:
+  // Auto save) would go through, or the scale is simply empty (in lift-off mode also for a light
+  // load outside every size that is not a bag: Auto save never saves it, a tap still needs the
+  // second tap). Priority, first wins:
   // NO_SIGNAL, BLANK, ALARM, NO_CLOCK, then a load still on since the last save or boot (ALREADY
   // when it is the saved load, else NEED_ZERO; in lift-off mode also NEED_ZERO for a load that is
   // not a bag while a bag waits: the bag came off, a scoop stayed on), NEED_PACKER / NO_BAGS, FULL,
   // BELOW_MIN, LIFT (lift-off mode: the pending load is inside a size and is the load on the scale
-  // now), OUT_OF_LIMITS (in lift-off mode only for a bag: a load that is not a bag never counts, so
-  // it gets no notice), and NOT_STABLE only after WSOFT_MOVING_NOTICE_MS of movement with a load
+  // now), OUT_OF_LIMITS (in lift-off mode only for a bag: a load that is not a bag never counts by
+  // itself, so it gets no OUT_OF_LIMITS notice), and NOT_STABLE only after WSOFT_MOVING_NOTICE_MS of movement with a load
   // on. WRITER whenever the board is a Writer.
   WsoftSaveResult waiting() const { return waiting_; }
   // Seconds until auto save saves the load on the scale, rounded up (3, 2, 1 with the default
@@ -178,9 +180,10 @@ class WsoftWeighingSaver {
   // save saved it then), and a pending LOW or HIGH is judged again when the Hi-Lo state passed in
   // changes (a top-up inside the RS485 stable range, new Hub limits): the reading then replaces it at
   // once, as today's auto save saved the moment a load turned PASS. A still period that restarts
-  // while the reading stays within the stable range of the pending weight (a lost poll, a signal
-  // gap) is still the pending load's: same weight, time and stamp. While the reading is within that
-  // range, no hold or alarm drops it, not even one that stops a new verdict from replacing it: it is
+  // where the pending weight was (its first reading within the stable range of the pending weight (a lost poll, a signal
+  // gap) is still the pending load's: same weight, time and stamp. (Measured from the still
+  // period's first reading, so one noisy reading near the pending weight never ties a load that
+  // moved and settled elsewhere to it.) In the pending load's own still period, no hold or alarm drops it, not even one that stops a new verdict from replacing it: it is
   // saved as it counted. A newer still weight (outside that range) that cannot be saved (anything
   // but "not steady yet" blocks it, or the queue is full) drops it: no older weight stands in for
   // it. Also dropped: lift-off turned off, a Writer, and a tap that saves (taps save as before; a

@@ -1404,6 +1404,85 @@ void test_lift_off_a_load_that_is_not_a_bag_gets_no_miss_notice() {
   TEST_ASSERT_EQUAL(WSOFT_SAVE_OUT_OF_LIMITS, o.saver.waiting());
 }
 
+// PROBE 1: the bag counted as a miss (LOW) in this still period. A hold starts. The reading stays
+// inside the RS485 stable range of the still period's own start (the bag never moved: the still
+// period goes on), but drifts more than the stable range away from the waiting weight and crosses
+// the limit. The round-2 intent: a hold that starts after the bag counted must not throw it away.
+void test_lift_off_a_hold_in_the_bags_own_still_period_keeps_the_miss() {
+  for (int i = 0; i < 3; i++) {
+    Lift b;
+    b.range = 2;
+    b.feed(0, 4);
+    int64_t steady_at = b.now;
+    b.feed(2998, 12);  // the still period starts at 2998 (2.75 s)
+    TEST_ASSERT_FALSE(b.saver.has_pending());
+    b.feed(2996, 1);   // 3 s, still inside 2998 +/- 2: the miss counts at 2996
+    TEST_ASSERT_TRUE(b.saver.has_pending());
+    TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+    if (i == 0) b.hold = WSOFT_SAVE_NEED_PACKER;
+    else if (i == 1) b.hold = WSOFT_SAVE_NO_BAGS;
+    else b.alarm = true;
+    b.feed(3000, 1);   // still inside 2998 +/- 2: the same still period, the bag did not move
+    TEST_ASSERT_TRUE_MESSAGE(b.saver.has_pending(), "the miss that counted was dropped in its own still period");
+    TEST_ASSERT_EQUAL(WSOFT_SAVE_SAVED, b.step(0, false));  // lifted while it is still held
+    TEST_ASSERT_EQUAL(2996, b.issued.value);
+    TEST_ASSERT_TRUE(b.issued.at == steady_at);
+  }
+}
+// Third review round (the API reference, round 2: "A lost poll or a short signal gap keeps the bag that waits
+// ... when the weight comes back the same ... A different weight is a new steady weight."): the bag
+// is topped up in a signal gap and comes back 4 digits heavier (range 2). One noisy reading of the
+// new weight lands within the range of the old one.
+void test_lift_off_a_different_weight_after_a_gap_is_a_new_steady_weight() {
+  Lift b;
+  b.range = 2;
+  b.feed(0, 4);
+  b.feed(3100, 13);  // the pack waits at 3100
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  b.linked = false;  // a short signal gap; the packer tops the bag up to 3104 in it
+  b.feed(3100, 4);
+  b.linked = true;
+  b.feed(3104, 1);   // back with a different weight
+  b.feed(3102, 1);   // noise inside 3104 +/- 2 (the scale calls it still)
+  b.feed(3104, 16);  // 4.25 s still at 3104
+  TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, b.saver.pending_gen(), "a different weight after the gap never became a new steady weight");
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL(3104, b.issued.value);
+}
+
+// Third review round ("a load that moves and stands still again replaces it: the last steady weight wins"):
+// a pack waits at 3001 (size 3000-3200, range 2). The packer takes product out: the bag moves 4
+// digits (more than the range) to 2997, a LOW, and stands still there. One noisy reading at 2999.
+void test_lift_off_a_pack_that_moves_to_a_miss_and_stands_still_is_replaced() {
+  Lift b;
+  b.range = 2;
+  b.feed(0, 4);
+  b.feed(3001, 13);  // a pack waits
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_LIFT, b.saver.waiting());
+  b.feed(2997, 1);   // moved by 4: a new still period, LOW
+  b.feed(2999, 1);   // noise inside 2997 +/- 2
+  b.feed(2997, 16);  // 4.25 s still at 2997
+  TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, b.saver.pending_gen(), "the newer steady weight (a miss) never replaced the pack");
+  TEST_ASSERT_EQUAL(1, b.feed(0, 1));
+  TEST_ASSERT_EQUAL(2997, b.issued.value);
+}
+// Third review round (header: "A newer still weight (outside that range) that cannot be saved ... drops it"):
+// a pack waits at 3100 (range 2), a packer hold starts, the bag is topped up by 4 and stands still
+// at 3104 with one noisy reading at 3102.
+void test_lift_off_a_newer_weight_under_a_hold_drops_the_pack() {
+  Lift b;
+  b.range = 2;
+  b.feed(0, 4);
+  b.feed(3100, 13);
+  TEST_ASSERT_EQUAL_UINT32(1, b.saver.pending_gen());
+  b.hold = WSOFT_SAVE_NEED_PACKER;
+  b.feed(3104, 1);
+  b.feed(3102, 1);
+  b.feed(3104, 16);
+  TEST_ASSERT_FALSE_MESSAGE(b.saver.has_pending(), "a newer still weight outside the range did not drop the waiting pack");
+}
+
 // Rule C: the bag came off but the empty scoop stayed on, so the scale never showed 0. The notice
 // says take the load off, a tap is refused (it never saves the scoop in the bag's place), and the
 // bag that waits is saved at the 0. A packer hold does not change that; an alarm, blanking and a
@@ -1640,6 +1719,10 @@ int main(int, char **) {
   RUN_TEST(test_lift_off_a_miss_judged_again_under_a_hold_is_still_saved);
   RUN_TEST(test_lift_off_rule_b_holds_within_the_stable_range_only);
   RUN_TEST(test_lift_off_a_load_that_is_not_a_bag_gets_no_miss_notice);
+  RUN_TEST(test_lift_off_a_hold_in_the_bags_own_still_period_keeps_the_miss);
+  RUN_TEST(test_lift_off_a_different_weight_after_a_gap_is_a_new_steady_weight);
+  RUN_TEST(test_lift_off_a_pack_that_moves_to_a_miss_and_stands_still_is_replaced);
+  RUN_TEST(test_lift_off_a_newer_weight_under_a_hold_drops_the_pack);
   RUN_TEST(test_lift_off_a_scoop_left_on_says_take_the_load_off);
   RUN_TEST(test_lift_off_a_tapped_load_or_a_load_on_at_boot_is_not_saved_at_the_lift);
   RUN_TEST(test_lift_off_a_tap_after_a_lift_off_save_is_not_a_lift_off_save);
