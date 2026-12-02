@@ -670,6 +670,14 @@ bool packers_sign_out(const char *code) {
   return ok;
 }
 
+bool packers_signed_in_here(const char *code) {
+  if (code == nullptr || code[0] == 0 || live_roster_p == nullptr || live_local_p == nullptr) return false;
+  portENTER_CRITICAL(&lock);
+  bool here = wsoft_packer_signed_in_here(roster, &local_signins, code);
+  portEXIT_CRITICAL(&lock);
+  return here;
+}
+
 void packers_tick(uint32_t now_ms) {
   bool retry = false;
   portENTER_CRITICAL(&lock);

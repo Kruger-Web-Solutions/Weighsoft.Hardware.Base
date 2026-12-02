@@ -969,7 +969,8 @@ Pack sizes card shows this.
   such sign-out (room for the whole packer list), however many packers sign out while the Hub is away. A
   sign-in on this scale that the board checks itself (the Hub away: `PACKER IN`, or the PIN pad) drops that
   packer's sign-out still waiting to be sent, so the Hub never signs out a packer who is signed in here again
-  (round 7). One already on its way cannot be called back: the Hub then shows them signed out, as for any
+  (round 7). The board checks again right before it sends a sign-out and drops it when that packer is signed
+  in here again. One already on its way cannot be called back: the Hub then shows them signed out, as for any
   sign-in it never heard.
 - Bags left: a pull's packer list counts only the weighings the Hub has. When the board takes the list it takes
   the bags of its saves not sent yet off again (stamped with that batch and counted: PASS, an override, or no

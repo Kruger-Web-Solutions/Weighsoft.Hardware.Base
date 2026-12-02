@@ -43,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the bag check, as is the bag tracking switch itself, and the bag comes off the stamped batch only; a packer
   the Hub makes a floor manager leaves the strip. A pull's bags left leave out the weighings the Hub has
   not got yet, so the board takes those bags off again: a pull never gives back a bag a save here used.
-  A sign-in the board checks itself drops that packer's sign-out still waiting for the Hub, and at a start
+  A sign-in the board checks itself drops that packer's sign-out still waiting for the Hub (checked again
+  right before each sign-out is sent), and at a start
   nobody from another pairing's packer list shows on the strip. A Hub without
   pack sizes answers 403 and is asked again after 10 minutes. Pack sizes are kept as one flash value
   with the pairing key id they were signed for: a pairing change clears them, a start with another
