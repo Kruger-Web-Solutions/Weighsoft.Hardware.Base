@@ -1056,6 +1056,8 @@ static void finish_packer_offline(const char *code, const char *pin) {
   uint32_t locked_s = 0;
   WsoftPackerPinResult r = packers_sign_in_offline(code, pin, millis(), &locked_s);
   if (r == WSOFT_PACKER_PIN_OK) {
+    // Signed in here again: a sign-out of theirs still waiting for the Hub is not sent (round 7).
+    hub_cancel_sign_out(code);
     open_page(WSOFT_UI_PAGE_LIVE);
   } else if (r == WSOFT_PACKER_PIN_LOCKED) {
     snprintf(line, sizeof line, "WAIT %luS", (unsigned long)locked_s);

@@ -39,6 +39,8 @@ void packers_set_assigned(const char *code);
 // The packer a save is stamped with: code, name (safe for a weighing, as packers_active_meta) and
 // open batch. All "" for nobody.
 struct PackersSaveMeta {
+  // Bag tracking was on when the guard judged (read with the rest): the save follows this reading.
+  bool tracked = false;
   char code[WSOFT_PACKER_CODE_MAX + 1] = "";
   char name[WSOFT_PACKER_NAME_MAX + 1] = "";
   char batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
@@ -50,6 +52,7 @@ struct PackersSaveMeta {
 // meta (may be null) gets that packer's code, name and batch under the same lock too (bag
 // tracking on and the packer in the roster; else all ""): the weighing carries exactly the packer
 // and batch the guard let through, even if a pull changes the roster before the save is stored.
+// meta->tracked: bag tracking was on, read in the same step; the save follows it (round 7).
 WsoftSaveResult packers_save_hold(char *packer_out = nullptr, size_t packer_size = 0, PackersSaveMeta *meta = nullptr);
 
 // Copies a packer's code, name, and open batch_id when packers_required() and that packer is in
@@ -114,8 +117,13 @@ bool packers_request(char *out, size_t size);
 // here loses that mark (wsoft_packer_local_take), and their code is copied to resend (up to
 // resend_max, may be null). Returns how many: the caller asks the Hub to sign them out again.
 // A pull that takes the last packer signed in here away starts a hold (packers_set_assigned).
+// unsent (may be null; W-Soft: weighings_unsent_bags): the bags of saves here the Hub has not got
+// yet, by batch, taken off fresh first (wsoft_packer_less_unsent), so a pull never gives back a bag a
+// save took. It runs with the packers lock held: it may take only a lock never held while calling
+// into packers (the weighings lock), so a save's bag comes off either before (and its weighing is
+// counted) or after the pull is taken.
 size_t packers_take(WsoftPackerRoster &fresh, char (*resend)[WSOFT_PACKER_CODE_MAX + 1] = nullptr,
-                    size_t resend_max = 0);
+                    size_t resend_max = 0, size_t (*unsent)(const char *batch_id) = nullptr);
 // The pairing changed (packing_forget): the remembered sign-ins and sign-outs belong to the old
 // Hub, so they go (RAM and flash).
 void packers_forget_local();

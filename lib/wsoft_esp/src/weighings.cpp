@@ -327,12 +327,11 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
 
   // The packer the save guard judged, with their name and batch as the guard saw them, is what is
   // stamped on the weighing below, even if the Hub or the strip changes the packer or the roster in
-  // between (the Hub task and the web task run apart from this one).
+  // between (the Hub task and the web task run apart from this one). Bag tracking on or off is read
+  // in the same step (judged.tracked), and the save follows that one reading (round 7).
   PackersSaveMeta judged;
-  bool guarded = false;
   if (hold != WSOFT_SAVE_WRITER && hold != WSOFT_SAVE_BLANK && packers_required()) {
     WsoftSaveResult pack_hold = packers_save_hold(nullptr, 0, &judged);
-    guarded = true;
     if (pack_hold != WSOFT_SAVE_NONE) hold = pack_hold;
   }
 
@@ -378,25 +377,23 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     char packer_code[WSOFT_PACKER_CODE_MAX + 1] = "";
     char packer_name[WSOFT_PACKER_NAME_MAX + 1] = "";
     char bag_batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
-    if (packers_required()) {
-      // The packer the guard judged above (the strip's active packer, else the one the Hub set for
-      // this scale, packers.cpp), as it stood then. Not judged (bag tracking came on in between):
-      // the one now. The bag comes off the batch stamped here, and no other.
-      if (guarded) {
-        strlcpy(packer_code, judged.code, sizeof packer_code);
-        strlcpy(packer_name, judged.name, sizeof packer_name);
-        strlcpy(bag_batch_id, judged.batch_id, sizeof bag_batch_id);
-      } else {
-        packers_active_meta(nullptr, packer_code, sizeof packer_code, packer_name, sizeof packer_name,
-                            bag_batch_id, sizeof bag_batch_id);
-      }
-      packers_on_saved(packer_code, &hilo, bag_batch_id);
+    if (judged.tracked) {
+      // Bag tracking was on at the guard: the packer it judged above (the strip's active packer, else
+      // the one the Hub set for this scale, packers.cpp) and their batch, as they stood then, even if
+      // a pull switched bag tracking off since. The bag comes off that batch, and no other.
+      strlcpy(packer_code, judged.code, sizeof packer_code);
+      strlcpy(packer_name, judged.name, sizeof packer_name);
+      strlcpy(bag_batch_id, judged.batch_id, sizeof bag_batch_id);
     } else {
-      // No bag tracking: the packer the Hub set for this scale (Hub ADR 0012), code and name, no
-      // batch. Nobody set: no packer, as before.
+      // No bag tracking at the guard (also when a pull switched it on since: no bag was checked for
+      // this save): the packer the Hub set for this scale (Hub ADR 0012), code and name, no batch.
+      // Nobody set: no packer, as before.
       packing_assigned_packer(packer_code, sizeof packer_code, packer_name, sizeof packer_name);
     }
     store_saved(saved, for_trade, tare_value, hilo, gate.overridden, packer_code, packer_name, bag_batch_id);
+    // The bag comes off only now that the weighing is queued: a packers pull from here on finds it
+    // among the weighings not sent yet (weighings_unsent_bags) and keeps its bag off (round 7).
+    if (judged.tracked) packers_on_saved(packer_code, &hilo, bag_batch_id);
     // Packs per size since the board started, for its web page.
     if (pack && hilo.on) packing_on_saved(hilo.code);
   }
@@ -565,4 +562,19 @@ void weighings_delivered(uint32_t seq) {
   portENTER_CRITICAL(&lock);
   if (seq > delivered_seq) delivered_seq = seq;
   portEXIT_CRITICAL(&lock);
+}
+
+size_t weighings_unsent_bags(const char *batch_id) {
+  if (batch_id == nullptr || batch_id[0] == 0) return 0;
+  size_t count = 0;
+  portENTER_CRITICAL(&lock);
+  // As weighings_oldest: what was acked but not yet removed by the screen task is sent already.
+  for (size_t i = 0; i < queue.size(); i++) {
+    const TradeWeight &item = queue.at(i);
+    if (item.seq <= delivered_seq) continue;
+    size_t idx = item.seq % TradeQueue::CAPACITY;
+    if (strcmp(bag_batch_by_seq[idx], batch_id) == 0 && wsoft_packer_counts_save(&hilo_by_seq[idx])) count++;
+  }
+  portEXIT_CRITICAL(&lock);
+  return count;
 }

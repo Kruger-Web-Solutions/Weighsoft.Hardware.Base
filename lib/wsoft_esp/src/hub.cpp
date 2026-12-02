@@ -325,6 +325,8 @@ void hub_handle_serial(Stream &port) {
         } else {
           uint32_t locked_s = 0;
           WsoftPackerPinResult r = packers_sign_in_offline(code.c_str(), pin.c_str(), millis(), &locked_s);
+          // Signed in here again: a sign-out of theirs still waiting for the Hub is not sent (round 7).
+          if (r == WSOFT_PACKER_PIN_OK) hub_cancel_sign_out(code.c_str());
           port.printf("PACKER_IN ok=%d code=%s offline=1\n", r == WSOFT_PACKER_PIN_OK ? 1 : 0, code.c_str());
         }
       }
@@ -484,7 +486,7 @@ static void send_weighings() {
     meta.tare_value = tare_value;
     meta.hilo = &hilo;
     meta.packer_id = packer_code[0] ? packer_code : nullptr;
-    // Made safe when it was stamped (packers_active_meta, packing.cpp). A weighing saved before
+    // Made safe when it was stamped (packers_save_hold, packing.cpp). A weighing saved before
     // that, still waiting in flash, may hold a raw roster name: made safe here too, or it is lost.
     wsoft_make_weighing_safe(packer_name);
     meta.packer_name = packer_name[0] ? packer_name : nullptr;
@@ -748,7 +750,8 @@ static void pull_packers() {
   // A packer signed out on this scale whom the Hub still has signed in here (the sign-out was lost
   // in a restart before it was sent): asked again. Until the Hub agrees the board does not believe it.
   char resend[WSOFT_PACKER_STRIP_MAX][WSOFT_PACKER_CODE_MAX + 1];
-  size_t resend_count = packers_take(roster, resend, WSOFT_PACKER_STRIP_MAX);
+  // The Hub's bags left leave out weighings it has not got yet: those bags come off again first.
+  size_t resend_count = packers_take(roster, resend, WSOFT_PACKER_STRIP_MAX, weighings_unsent_bags);
   for (size_t i = 0; i < resend_count; i++) {
     WSOFT_LOG.printf("PACKERS %s signed out here, the Hub still has them signed in here: asked again\n", resend[i]);
     hub_packer_auth_start(resend[i], nullptr, "sign_out", true);
@@ -910,6 +913,23 @@ void hub_packer_auth_cancel(uint32_t job_id) {
     memset(auth_job.pin, 0, sizeof auth_job.pin);
     memset(&auth_job.reply, 0, sizeof auth_job.reply);
   }
+  portEXIT_CRITICAL(&auth_lock);
+}
+
+void hub_cancel_sign_out(const char *code) {
+  if (code == nullptr || code[0] == 0) return;
+  // The queue holds a code once (a sign-out again moves it to the tail); every copy goes. One being
+  // sent right now still reaches the Hub (it cannot be called back); its answer then finds another
+  // sequence number at the front, so process_packer_auth() takes nothing else out with it.
+  portENTER_CRITICAL(&auth_lock);
+  size_t kept = 0;
+  for (size_t i = 0; i < sign_out_count; i++) {
+    if (strcasecmp(sign_out_queue[i].code, code) == 0) continue;
+    if (kept != i) sign_out_queue[kept] = sign_out_queue[i];
+    kept++;
+  }
+  for (size_t i = kept; i < sign_out_count; i++) sign_out_queue[i] = SignOutItem();
+  sign_out_count = kept;
   portEXIT_CRITICAL(&auth_lock);
 }
 

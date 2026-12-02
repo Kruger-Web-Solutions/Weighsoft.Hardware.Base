@@ -294,6 +294,13 @@ bool wsoft_packer_record_save(WsoftPackerRoster *roster, const char *packer_code
                               const char *batch_id = nullptr);
 // Increments packer's remaining by 1 on void (when batch_id is null/empty or matches open batch_id).
 bool wsoft_packer_record_void(WsoftPackerRoster *roster, const char *packer_code, const char *batch_id = nullptr);
+// A pulled roster, before it is taken (W-Soft packers_take). The Hub counts only the weighings it has,
+// so a save on this board that has not reached it yet is not in its bags left: each packer's open
+// batch loses unsent(batch_id) bags (the board's weighings not yet sent that are stamped with that
+// batch and took a bag, wsoft_packer_counts_save), clamped at 0. A packer with no open batch is not
+// asked about; a null unsent changes nothing. Without this a pull gives back a bag a save here took,
+// and the next save passes the bag check on it (round 7).
+void wsoft_packer_less_unsent(WsoftPackerRoster *fresh, size_t (*unsent)(const char *batch_id));
 
 // Floor Manager ISSUE / HANDIN and idempotent bag-events outbox.
 enum WsoftBagEventType { WSOFT_BAG_ISSUE = 0, WSOFT_BAG_HANDIN, WSOFT_BAG_LOST, WSOFT_BAG_RETURN };

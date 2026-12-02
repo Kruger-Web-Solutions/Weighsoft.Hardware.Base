@@ -600,6 +600,16 @@ bool wsoft_packer_record_save(WsoftPackerRoster *roster, const char *packer_code
   return true;
 }
 
+void wsoft_packer_less_unsent(WsoftPackerRoster *fresh, size_t (*unsent)(const char *batch_id)) {
+  if (fresh == nullptr || unsent == nullptr) return;
+  for (size_t i = 0; i < fresh->count && i < WSOFT_PACKERS_MAX; i++) {
+    WsoftPackerEntry &p = fresh->packers[i];
+    if (!p.has_batch || p.batch_id[0] == 0 || p.remaining <= 0) continue;
+    size_t taken = unsent(p.batch_id);
+    p.remaining = taken < (size_t)p.remaining ? p.remaining - (int32_t)taken : 0;
+  }
+}
+
 bool wsoft_packer_record_void(WsoftPackerRoster *roster, const char *packer_code, const char *batch_id) {
   if (roster == nullptr) return false;
   WsoftPackerEntry *p = wsoft_packer_find_mut(roster, packer_code);

@@ -89,3 +89,7 @@ void weighings_set_pack_set(const WsoftPackSet &cfg);
 void weighings_pack_set(WsoftPackSet *out);
 // Hub task: the Hub accepted (or permanently refused) everything up to seq.
 void weighings_delivered(uint32_t seq);
+// How many weighings saved here and not sent yet took a bag of this batch: stamped with it and
+// counted against it (wsoft_packer_counts_save). 0 for an empty batch id. For packers_take: the
+// Hub's bags left do not count them yet. Takes the weighings lock only (any task).
+size_t weighings_unsent_bags(const char *batch_id);

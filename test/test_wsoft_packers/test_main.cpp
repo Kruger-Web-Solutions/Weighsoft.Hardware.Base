@@ -842,6 +842,59 @@ void test_a_save_counts_only_on_the_batch_stamped_on_it() {
   TEST_ASSERT_EQUAL(28, (int)roster.packers[0].remaining);
 }
 
+// Weighings this board saved that the Hub has not got yet, by batch (a fake for weighings_unsent_bags).
+static size_t unsent_calls = 0;
+static size_t fake_unsent(const char *batch_id) {
+  unsent_calls++;
+  if (strcmp(batch_id, "b-thandi") == 0) return 2;
+  if (strcmp(batch_id, "b-sipho") == 0) return 4;
+  return 0;
+}
+
+// Round 7: the Hub counts only the weighings it has. A pull answered before a save here reached it
+// must not give that save's bag back, or the next save passes the bag check on a bag already used.
+void test_a_pull_keeps_off_the_bags_of_saves_the_hub_has_not_got() {
+  WsoftPackerRoster fresh;
+  two_packer_roster(&fresh);  // Thandi: batch b-thandi, 5 left by the Hub's count; Koos: no batch
+  fresh.count = 3;
+  strcpy(fresh.packers[2].packer_id, "p-sipho");
+  strcpy(fresh.packers[2].code, "P003");
+  strcpy(fresh.packers[2].name, "Sipho");
+  strcpy(fresh.packers[2].batch_id, "b-sipho");
+  fresh.packers[2].has_batch = true;
+  fresh.packers[2].issued = 3;
+  fresh.packers[2].remaining = 3;
+  unsent_calls = 0;
+  wsoft_packer_less_unsent(&fresh, fake_unsent);
+  TEST_ASSERT_EQUAL(3, (int)fresh.packers[0].remaining);  // 5 - 2 saves not sent yet
+  TEST_ASSERT_EQUAL(0, (int)fresh.packers[1].remaining);  // no batch: not asked about
+  TEST_ASSERT_EQUAL(0, (int)fresh.packers[2].remaining);  // 3 - 4: never below 0
+  TEST_ASSERT_EQUAL(5, (int)fresh.packers[0].issued);     // only bags left change
+  TEST_ASSERT_EQUAL(2, (int)unsent_calls);
+  // The board took the same bags: the pulled roster now agrees with it, so the next save stops on
+  // the last bag as it would have without the pull.
+  WsoftPackerRoster board;
+  two_packer_roster(&board);
+  WsoftHiloStamp pass;
+  pass.on = true;
+  pass.state = WSOFT_HILO_PASS;
+  TEST_ASSERT_TRUE(wsoft_packer_record_save(&board, "P001", &pass, "b-thandi"));
+  TEST_ASSERT_TRUE(wsoft_packer_record_save(&board, "P001", &pass, "b-thandi"));
+  TEST_ASSERT_EQUAL(board.packers[0].remaining, fresh.packers[0].remaining);
+  // No batch named yet ("", a batch the board opened before the Hub named it), no bags left, or no
+  // counter: nothing changes and nothing is asked.
+  fresh.packers[0].batch_id[0] = 0;
+  fresh.packers[0].remaining = 5;
+  fresh.packers[2].remaining = 0;
+  unsent_calls = 0;
+  wsoft_packer_less_unsent(&fresh, fake_unsent);
+  TEST_ASSERT_EQUAL(5, (int)fresh.packers[0].remaining);
+  TEST_ASSERT_EQUAL(0, (int)unsent_calls);
+  wsoft_packer_less_unsent(&fresh, nullptr);
+  wsoft_packer_less_unsent(nullptr, fake_unsent);
+  TEST_ASSERT_EQUAL(5, (int)fresh.packers[0].remaining);
+}
+
 // The pull names the strip's packers, then the remembered ones not on the strip, so the Hub can
 // evict any of them signed in elsewhere. Round 6: every one of them (here holds as many as the
 // roster), so none stays remembered only because it was not asked about.
@@ -1331,6 +1384,7 @@ int main(int, char **) {
   RUN_TEST(test_every_sign_in_is_remembered_and_nobody_is_forgotten);
   RUN_TEST(test_every_sign_out_the_hub_has_not_heard_is_kept);
   RUN_TEST(test_a_save_counts_only_on_the_batch_stamped_on_it);
+  RUN_TEST(test_a_pull_keeps_off_the_bags_of_saves_the_hub_has_not_got);
   RUN_TEST(test_pull_request_names_remembered_packers_too);
   RUN_TEST(test_remembered_sign_ins_short_form_round_trips_and_rejects_bad_copies);
   RUN_TEST(test_refill_adds_without_applying_old_evictions);

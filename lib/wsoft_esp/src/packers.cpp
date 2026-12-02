@@ -353,8 +353,11 @@ void packers_set_assigned(const char *code) {
   if (changed) strlcpy(assigned, next, sizeof assigned);
   // A packer set now: the sign-ins this board remembers show on the strip again (not selected).
   // Only added: the last pull's evicted codes are not applied again (a packer who signed in here
-  // again since that pull stays, and stays selected).
-  if (changed && next[0] != 0) strip.refill(roster, millis(), refill_local());
+  // again since that pull stays, and stays selected). Not before packers_bind_pairing: at boot
+  // (packing_begin) the roster read from flash may still hold another pairing's "signed in here"
+  // marks and the remembered sign-outs are not applied yet; the bind refills the strip itself once
+  // they are (round 7).
+  if (changed && next[0] != 0 && local_bound) strip.refill(roster, millis(), refill_local());
   portEXIT_CRITICAL(&lock);
   if (changed) WSOFT_LOG.printf("PACKERS packer set by the Hub for this scale: %s\n", next[0] ? next : "nobody");
 }
@@ -366,6 +369,8 @@ WsoftSaveResult packers_save_hold(char *packer_out, size_t packer_size, PackersS
   WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip, assigned, &local_signins);
   const char *judged = wsoft_packer_effective_code(roster, strip, assigned, &local_signins);
   if (packer_out != nullptr && packer_size > 0) strlcpy(packer_out, judged, packer_size);
+  // Bag tracking on or off, read with the decision (round 7): the save follows this one reading.
+  if (meta != nullptr) meta->tracked = roster.require_packer_bags;
   if (meta != nullptr && roster.require_packer_bags && judged[0] != 0) {
     // The stamp, taken with the decision: a pull between this and the save cannot change it.
     const WsoftPackerEntry *p = wsoft_packer_find(roster, judged);
@@ -724,11 +729,17 @@ bool packers_request(char *out, size_t size) {
   return ok;
 }
 
-size_t packers_take(WsoftPackerRoster &fresh, char (*resend)[WSOFT_PACKER_CODE_MAX + 1], size_t resend_max) {
+size_t packers_take(WsoftPackerRoster &fresh, char (*resend)[WSOFT_PACKER_CODE_MAX + 1], size_t resend_max,
+                    size_t (*unsent)(const char *batch_id)) {
   uint32_t now = millis();
   bool changed = false;
   size_t resend_count = 0;
   portENTER_CRITICAL(&lock);
+  // The Hub counted only the weighings it has: the bags of saves here it has not got yet come off
+  // again (round 7). Under this lock: a save's weighing is queued before its bag comes off
+  // (packers_on_saved), so that bag is never given back. At worst a save landing during this pull
+  // counts twice until the next pull after its weighing is sent: one bag too few, never one too many.
+  wsoft_packer_less_unsent(&fresh, unsent);
   bool anyone_before = wsoft_packer_anyone_here(roster, strip, &local_signins);
   // First the remembered sign-ins and sign-outs. fresh changes too, before it is compared: a mark
   // the board does not believe must not rewrite the roster in flash at every pull.
