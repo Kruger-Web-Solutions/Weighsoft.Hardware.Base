@@ -1,6 +1,7 @@
 import { FC, useCallback, useEffect, useState } from 'react';
 
 import { Box, Paper, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 
 import * as WSoftApi from './api';
 import {
@@ -28,9 +29,19 @@ const WSoftPacking: FC = () => {
   }, []);
 
   useEffect(() => {
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    // One request at a time, as on the live screen: the next one starts after this one ends, so a
+    // slow answer never lands after a newer one.
+    const poll = async () => {
+      await load();
+      if (!stopped) timer = setTimeout(poll, REFRESH_MS);
+    };
+    poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [load]);
 
   if (!packing) {
@@ -47,9 +58,15 @@ const WSoftPacking: FC = () => {
     <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
       <Typography variant="h6" gutterBottom>Pack sizes</Typography>
       <Typography variant="body1"><strong>{headline(packing)}</strong></Typography>
-      <Typography variant="body2" color={packing.hub_has_packing ? 'text.secondary' : 'warning.main'}>
-        {stateWords(packing)}
-      </Typography>
+      {packing.hub_has_packing ? (
+        <Typography variant="body2" color="text.secondary">{stateWords(packing)}</Typography>
+      ) : (
+        // A warning in the body text colour with an icon: the theme's orange is too light to read on white.
+        <Typography variant="body2" color="text.primary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <WarningAmberIcon fontSize="small" color="warning" aria-hidden="true" />
+          {stateWords(packing)}
+        </Typography>
+      )}
       {sizes.length > 0 && (
         <>
           <Box sx={{ overflowX: 'auto', mt: 1 }}>

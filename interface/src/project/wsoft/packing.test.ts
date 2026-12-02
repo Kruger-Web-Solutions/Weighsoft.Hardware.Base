@@ -104,10 +104,11 @@ describe('who packs here and the size now', () => {
     expect(packerText(null)).toBe('Nobody');
   });
 
-  it('says the packer goes on every save, also with auto off, unless someone signs in on the screen', () => {
+  it('says the packer goes on every save, also with auto off, and that with bag tracking on the screen comes first', () => {
     expect(PACKER_HELP).toBe(
       'The scale puts this packer on every weighing it saves, also with auto pack sizes off. ' +
-        'A packer who signs in on the scale\'s screen comes first'
+        'With bag tracking on, packers signed in on the scale\'s screen come first: the one picked there gets the ' +
+        'packs, and with none picked the scale waits for a tap'
     );
   });
 

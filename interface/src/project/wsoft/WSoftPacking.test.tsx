@@ -74,7 +74,8 @@ test('shows the sizes the Hub set, lightest first, with the packs counted, the p
   expect(text).toContain('Steady time: 3 s. How long the weight must stand still before it counts.');
   expect(text).toContain(
     'Who packs here: Thandi (P001). The scale puts this packer on every weighing it saves, also with auto pack ' +
-      'sizes off. A packer who signs in on the scale\'s screen comes first.'
+      'sizes off. With bag tracking on, packers signed in on the scale\'s screen come first: the one picked there ' +
+      'gets the packs, and with none picked the scale waits for a tap.'
   );
   expect(text).toContain('Last fetched from the Hub: 12 s ago.');
 });
@@ -118,24 +119,63 @@ test('a Hub without pack sizes is named, and the card does not send anyone to a 
   expect(text).toContain('Auto pack sizes: OFF');
   expect(text).toContain('This Hub does not send pack sizes yet.');
   expect(text).not.toContain('Pack sizes are set on the Hub');
+  // A warning icon beside text in the body colour, not the theme's light orange (2.7:1 on white).
+  const warning = Array.from(container.querySelectorAll('p')).find((p) => p.textContent === 'This Hub does not send pack sizes yet.');
+  expect(warning?.querySelector('svg[data-testid="WarningAmberIcon"]')).not.toBeNull();
   expect(text).toContain('Not fetched from the Hub since the scale started.');
 });
 
-test('asks the board again every 5 s and shows the new counts', async () => {
-  const every = jest.spyOn(window, 'setInterval');
+// The page's 5 s waits are held here instead of running (every other timer runs as usual): a test
+// runs the next poll itself, so no poll ever runs twice or after the test. Ids far above jsdom's own.
+const realSetTimeout = window.setTimeout;
+const WAIT_ID = 900000;
+let waits: Array<() => void> = [];
+const holdWaits = () => {
+  waits = [];
+  return jest.spyOn(window, 'setTimeout').mockImplementation(((handler: () => void, ms?: number) => {
+    if (ms !== 5000) return realSetTimeout.call(window, handler, ms);
+    waits.push(handler);
+    return WAIT_ID + waits.length - 1;
+  }) as unknown as typeof setTimeout);
+};
+const runWait = async (index: number) => {
+  await act(async () => {
+    waits[index]();
+  });
+};
+
+test('asks the board again 5 s after each answer and shows the new counts', async () => {
+  const later = holdWaits();
   try {
     await render(HUB_SET);
     expect(mockRead).toHaveBeenCalledTimes(1);
-    const poll = every.mock.calls.find((call) => call[1] === 5000);
-    expect(poll).toBeDefined();
+    expect(waits).toHaveLength(1);
     mockAnswer = { ...HUB_SET, sizes: HUB_SET.sizes.map((s) => (s.code === 'BAG1KG' ? { ...s, count: 121 } : s)) };
-    await act(async () => {
-      (poll?.[0] as () => void)();
-    });
+    await runWait(0);
     expect(mockRead).toHaveBeenCalledTimes(2);
     expect(rows()[0].textContent).toContain('121');
+    expect(waits).toHaveLength(2);
   } finally {
-    every.mockRestore();
+    later.mockRestore();
+  }
+});
+
+test('asks the board one request at a time: the next one only after the answer came back', async () => {
+  const later = holdWaits();
+  let answer: (value: { data: Packing }) => void = () => undefined;
+  mockRead.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  try {
+    await render(HUB_SET);
+    // The first answer is still out: no next request is set, however long it takes.
+    expect(mockRead).toHaveBeenCalledTimes(1);
+    expect(waits).toHaveLength(0);
+    await act(async () => answer({ data: HUB_SET }));
+    expect(rows()).toHaveLength(3);
+    expect(waits).toHaveLength(1);
+    await runWait(0);
+    expect(mockRead).toHaveBeenCalledTimes(2);
+  } finally {
+    later.mockRestore();
   }
 });
 
@@ -145,31 +185,48 @@ test('no answer from the board: says so', async () => {
 });
 
 test('a poll with no answer keeps the last answer on the page and says the read failed', async () => {
-  const every = jest.spyOn(window, 'setInterval');
+  const later = holdWaits();
   try {
     await render(HUB_SET);
-    const poll = every.mock.calls.find((call) => call[1] === 5000);
     mockAnswer = null;
-    await act(async () => {
-      (poll?.[0] as () => void)();
-    });
+    await runWait(0);
     const text = container.textContent ?? '';
     expect(text).toContain('Auto pack sizes: ON');
     expect(rows()).toHaveLength(3);
     expect(text).toContain('Last fetched from the Hub: 12 s ago. (Could not read the pack sizes from the board.)');
+    // A failed read still sets the next one.
+    expect(waits).toHaveLength(2);
   } finally {
-    every.mockRestore();
+    later.mockRestore();
   }
 });
 
 test('stops asking the board when the page closes', async () => {
-  const stop = jest.spyOn(window, 'clearInterval');
+  const later = holdWaits();
+  const stop = jest.spyOn(window, 'clearTimeout');
   try {
     await render(HUB_SET);
     act(() => root.unmount());
-    expect(stop).toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledWith(WAIT_ID);
   } finally {
     stop.mockRestore();
+    later.mockRestore();
+    root = createRoot(container);
+  }
+});
+
+test('an answer that comes back after the page closed sets no next request', async () => {
+  const later = holdWaits();
+  let answer: (value: { data: Packing }) => void = () => undefined;
+  mockRead.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  try {
+    await render(HUB_SET);
+    act(() => root.unmount());
+    await act(async () => answer({ data: HUB_SET }));
+    expect(waits).toHaveLength(0);
+    expect(mockRead).toHaveBeenCalledTimes(1);
+  } finally {
+    later.mockRestore();
     root = createRoot(container);
   }
 });
