@@ -75,8 +75,9 @@ Board (`Weighsoft.Hardware.Base`):
 
 - Off on every scale until an admin switches it on at the Hub. With it off, saves, Auto save, the light and
   the Pack-Size Auto-Save work as before, with one exception: a packer set in "Who packs here" is stamped
-  on every save. With bag tracking on, packers signed in on the screen come first (the one selected gets
-  the packs; none selected: "Tap packer name", as before). The Hub's packer stands in only while nobody
+  on every save. With bag tracking on, packers signed in on this scale come first (the one selected gets
+  the packs; none selected: "Tap packer name", as before), also while the strip has dropped one after a
+  5-minute break and the Hub still has them signed in here. The Hub's packer stands in only while nobody
   is signed in there, so on a screenless scale saves no longer stop for "Tap packer name".
 - No key is added to any existing exchange, so old boards and old Hubs keep working. A Hub without the
   route answers 403 and is asked again after 10 minutes, not every 15 s.
@@ -175,6 +176,11 @@ Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), 
   are in PR #97's checks.
 - Review fixes: CodeRabbit's 7 comments on #97 (UTF-8 cut, one packer per save, flash retry, nothrow JSON,
   one request at a time on the card, the wait helper); round 2: signed-in packers come first again, pack
-  sizes bound to the pairing key id (`kid`), the bag double-count text corrected.
+  sizes bound to the pairing key id (`kid`), the bag double-count text corrected; round 3 (2 Dec): a
+  packer the Hub still has signed in here keeps their packs when the strip drops them after 5 minutes
+  (the save waits for a tap, as before), a sign-out on this scale counts at once, the version is written
+  last (a write cut short is never used), an emptied namespace is nothing stored, and the boot choice is a
+  core function (`wsoft_packing_boot`). Host tests 387 -> 391 (26 suites, plain and ASan + UBSan); the
+  glue harnesses 111 + 78 checks. Each new test was red on `cf5dc7a` first.
 - Not done: no flash or bench run on a real headless board (needs Rhyno's go). Owner question 7 (should the
   light show a held save?) is open. Known limit: the 1 kg trap.

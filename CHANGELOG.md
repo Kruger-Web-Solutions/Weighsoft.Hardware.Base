@@ -24,10 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The scale must read 0 between bags; a bag put back after that counts again. The light shows the
   weight zone only, not a stopped save (open owner question). The Live tab has a read-only Pack sizes
   card (`GET /rest/wsoftPacking`). Off until an admin switches it on at the Hub, but a packer set
-  there goes on saves even with it off; with bag tracking on, packers signed in on the screen still
-  come first (none selected: "Tap packer name", as before). A Hub without pack sizes answers 403 and
+  there goes on saves even with it off; with bag tracking on, packers signed in on this scale still
+  come first, also after the strip drops one for a 5-minute break while the Hub still has them signed
+  in here (none selected: "Tap packer name", as before). A Hub without pack sizes answers 403 and
   is asked again after 10 minutes. Pack sizes in flash carry the pairing key id they were signed for:
-  a pairing change clears them, and a start with another pairing (or none) never uses them. A cut
+  a pairing change clears them, and a start with another pairing (or none) never uses them; their
+  version is written last, so a write cut short is never used either. A cut
   name (roster, products, packer) never ends in half a UTF-8 character. Host tests `test_wsoft_packing` (shared vector `hub-packing-v1`),
   `test_wsoft_weighing`, `test_wsoft_hilo`, `test_wsoft_packers`; web tests `packing.test.ts`,
   `WSoftPacking.test.tsx`. Docs: `docs/API-REFERENCE.md`, `docs/missions/2026-12-01-auto-pack-sizes.md`.

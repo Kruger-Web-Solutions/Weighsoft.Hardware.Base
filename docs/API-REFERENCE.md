@@ -901,11 +901,16 @@ Pack sizes card shows this.
 - While it is on it wins over the picked Hi-Lo product and over the board's own Pack-Size Auto-Save (Settings).
   With it off, both work as before.
 - The packer works with the switch off too. A packer set in "Who packs here" is stamped on every save
-  (`packer_id` / `packer_name`). With bag tracking on, packers signed in on the screen come first: while
-  any is on the strip, the one selected there gets the packs, and with none selected (after a restart, or a
-  sign-out) the save waits for "Tap packer name" as before. The Hub's packer stands in only while nobody is
-  signed in on the screen (always, on a screenless scale), so those saves no longer stop for "Tap packer
-  name". The strip and the PACKER tile still show only a packer signed in on the screen; the packer list
+  (`packer_id` / `packer_name`). With bag tracking on, packers signed in on this scale come first (on the
+  screen, or over USB with `PACKER IN`): while any is signed in here, the one selected on the strip gets the
+  packs, and with none selected (after a restart, or after 5 minutes without a save, when the strip drops a
+  packer but the Hub still has them signed in here) the save waits for "Tap packer name" as before. The Hub's
+  packer stands in only while nobody is signed in on this scale, so those saves no longer stop for "Tap
+  packer name". A screenless scale has no strip to tap: a packer signed in there over USB (`PACKER IN`) is
+  selected until a restart or such a break; then `PACKER USE <code>` selects them again, and `PACKER OUT
+  <code>` hands the packs back to the Hub's packer (a sign-out on this scale counts at once, also while the
+  Hub is away). The strip and the PACKER tile still show only a
+  packer signed in on the screen; the packer list
   marks the packer whose bags count ACTIVE (a tap on "NO BAGS LEFT" opens the list at its first page of 6: with
   more packers, page on to find it).
 
@@ -941,11 +946,12 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
   refused; the board keeps what it had.
 - **Kept**: in NVS namespace `packing` (keys `ver`, `cfg` and `kid`, the pairing key id the answer was
   signed for), written when it changed (or when the last write failed), so the sizes keep working while the Hub
-  is away. A pairing change wipes it, the Hub's packer and the counts too: Connect or Disconnect on the board's
+  is away. `ver` is written last (set to 0 first), so a write cut short leaves no version and the next start
+  uses nothing from flash. A pairing change wipes it, the Hub's packer and the counts too: Connect or Disconnect on the board's
   Hub page, `HUB SAVE` with a pairing code over USB, or `HUB CLEAR` over USB. The board restarts with nothing
   set until its Hub answers a pull. At every start the board also checks `kid` against its pairing: sizes from
-  another pairing (or none) are cleared, so they never come back, even if a wipe failed or a `HUB PAIR` was not
-  followed by `HUB SAVE`.
+  another pairing (or none), or a copy that is not whole, are cleared, so they never come back, even if a wipe
+  failed or a `HUB PAIR` was not followed by `HUB SAVE`. An emptied namespace counts as nothing stored.
 - **On the weighing**: no new keys. The size rides in the existing `hi_lo` block (`product_code` = the size's code,
   with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
   The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, the packer selected on the
