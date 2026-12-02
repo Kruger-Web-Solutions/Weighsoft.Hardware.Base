@@ -29,7 +29,11 @@ bool packers_required();
 // (the board remembers its own sign-ins: WsoftPackerLocal, kept in flash); while such a packer is
 // signed in but none is selected, the save waits (NEED_PACKER). With a packer set, the strip also
 // shows the remembered ones again (at a pull, and when the packer is set), and PACKER USE puts one
-// the strip dropped back. Nobody set: everything here works exactly as before.
+// the strip dropped back. Only a sign-out on this scale hands it to the Hub's packer: when a pull
+// takes the last packer signed in here away (signed in on another scale: the Hub may not know they
+// came here), the save waits too until a packer signs in or is chosen here (WsoftPackerLocal::hold,
+// kept in flash; a new packer set here does not end it). Nobody set: everything here works exactly
+// as before.
 void packers_set_assigned(const char *code);
 
 // The packer a save is stamped with: code, name (safe for a weighing, as packers_active_meta) and
@@ -109,14 +113,19 @@ bool packers_request(char *out, size_t size);
 // A good pull. fresh is changed first: a packer signed out here whom the Hub still has signed in
 // here loses that mark (wsoft_packer_local_take), and their code is copied to resend (up to
 // resend_max, may be null). Returns how many: the caller asks the Hub to sign them out again.
+// A pull that takes the last packer signed in here away starts a hold (packers_set_assigned).
 size_t packers_take(WsoftPackerRoster &fresh, char (*resend)[WSOFT_PACKER_CODE_MAX + 1] = nullptr,
                     size_t resend_max = 0);
 // The pairing changed (packing_forget): the remembered sign-ins and sign-outs belong to the old
 // Hub, so they go (RAM and flash).
 void packers_forget_local();
 // At boot, before packing_bind_pairing (hub_begin): key_id = the pairing in use ("" = not
-// paired). The flash copy of the remembered sign-ins carries the pairing it was written under;
-// one from another pairing is dropped (also when packers_forget_local's write failed or was cut).
+// paired). The flash copies of the remembered sign-ins and of the roster carry the pairing they
+// were written under: remembered sign-ins from another pairing are dropped (also when
+// packers_forget_local's write failed or was cut), and so are another pairing's "signed in here"
+// marks in the roster. Only then are the remembered sign-outs applied and the packers signed in
+// here put back on the strip (packers_begin leaves it empty). A roster from firmware before round
+// 6 has no pairing with it: it is taken as this pairing's.
 void packers_bind_pairing(const char *key_id);
 void packers_failed();
 

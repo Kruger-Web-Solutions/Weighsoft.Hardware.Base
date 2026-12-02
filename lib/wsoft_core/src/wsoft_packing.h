@@ -78,8 +78,9 @@ bool wsoft_packing_active(const WsoftPackingConfig &cfg);
 bool wsoft_packing_same_pairing(const char *stored_key_id, const char *key_id);
 
 // What a boot does with the pack sizes in flash (the W-Soft glue keeps one copy in NVS "packing",
-// key "cfg": the version, the sizes and the key id together, so NVS replaces all three at once and
-// a write that fails or is cut short leaves the last whole copy):
+// key "cfg": the version, the sizes and the key id together, so NVS replaces all three at once; a
+// write cut short keeps the last copy, and a failed one usually does, but ESP-IDF's clean-up after
+// a failed write on a full flash can take the old copy with it: then NOTHING, never wrong sizes):
 //   NOTHING  no copy in flash: never written, or cleared. Nothing is set.
 //   USE      a whole copy (copy_ok: this build's version and size, read back whole and valid)
 //            saved for this boot's pairing: its sizes and packer stand until the first pull.

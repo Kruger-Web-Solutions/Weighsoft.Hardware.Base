@@ -21,9 +21,11 @@ static const uint32_t OLD_HUB_MS = 600000;
 static const uint32_t STORED_VERSION = 1;
 
 // The copy in flash (NVS "packing", one key: "cfg"): the version, the sizes and the key id they were
-// signed for, together. NVS replaces a key whole (the new value is written before the old one goes),
-// so a write that fails (a full flash) or is cut short (power) keeps the last whole copy, and a
-// version, sizes and key id from two different writes are never mixed.
+// signed for, together, so a version, sizes and key id from two different writes are never mixed.
+// NVS writes the new value before the old one goes, so a write cut short (power) keeps the last
+// copy. A write that fails on a full flash usually does too, but ESP-IDF's clean-up after it can
+// take the old copy with it (fresh-eyes check, round 6): the board then starts with no pack sizes
+// (never wrong ones) until the next pull.
 struct StoredPacking {
   uint32_t version = STORED_VERSION;
   WsoftPackingConfig cfg;
@@ -61,6 +63,12 @@ static bool forgotten = false;
 static SemaphoreHandle_t flash_mutex = nullptr;
 // The last write failed: said once, until a write works again. Hub task only.
 static bool flash_failed = false;
+// Tried again after 1, 2, 4 ... pulls (at most 64: about an hour apart), not at every pull: on a
+// full flash each try costs a sector erase (garbage collection) and frees nothing (round 6).
+// Hub task only.
+static const uint32_t FLASH_RETRY_MAX_PULLS = 64;
+static uint32_t flash_retry_wait = 0;
+static uint32_t flash_retry_in = 0;
 
 void packing_alloc() {
   if (live_p == nullptr) live_p = new PackingLive();
@@ -97,10 +105,17 @@ static void save(const WsoftPackingConfig &cfg, const char *key_id) {
   }
   xSemaphoreGive(flash_mutex);
   // The new pack sizes are used from RAM either way; a restart before a good write goes back to
-  // the copy in flash. packing_take() tries again with each pull until a write works.
+  // the copy in flash. packing_take() tries again, further apart each time, until a write works.
   if (!ok && !flash_failed) WSOFT_LOG.println("PACKING flash write failed: the new pack sizes are used from RAM");
   if (ok && flash_failed) WSOFT_LOG.println("PACKING flash write worked again");
   flash_failed = !ok;
+  if (ok) {
+    flash_retry_wait = 0;
+  } else {
+    flash_retry_wait = flash_retry_wait == 0 ? 1 : flash_retry_wait * 2;
+    if (flash_retry_wait > FLASH_RETRY_MAX_PULLS) flash_retry_wait = FLASH_RETRY_MAX_PULLS;
+  }
+  flash_retry_in = flash_retry_wait;
 }
 
 // RAM back to nothing set: no sizes, auto off, no packer, counts and the pick gone. Under the lock.
@@ -219,9 +234,15 @@ void packing_take(const WsoftPackingConfig &fresh, const char *key_id) {
     return;
   }
   if (!changed) {
-    // The last write failed, so flash may still hold older pack sizes than RAM: try again with
-    // each pull until a write works (after a restart, flash is what the board starts with).
-    if (flash_failed) save(fresh, key_id);
+    // The last write failed, so flash may still hold older pack sizes than RAM: try again until a
+    // write works (after a restart, flash is what the board starts with), 1, 2, 4 ... pulls apart.
+    if (flash_failed) {
+      if (flash_retry_in > 0) {
+        flash_retry_in--;
+      } else {
+        save(fresh, key_id);
+      }
+    }
     return;
   }
   // Flash is written only when something changed (a pull a minute must not wear it out).

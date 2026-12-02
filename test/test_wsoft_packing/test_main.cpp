@@ -368,7 +368,7 @@ void test_stored_sizes_belong_to_their_pairing() {
 
 // The boot's choice for what flash holds (fresh-eyes check, round 3): a cleared namespace is
 // nothing (no clear, no log at every start), and only a whole copy saved for this pairing is used
-// (round 4: one key, so a write that fails or is cut short leaves the last whole copy).
+// (round 4: one key, so the version, sizes and key id of two writes are never mixed).
 void test_boot_uses_only_a_whole_copy_saved_for_this_pairing() {
   // No copy: never written, or cleared (the namespace stays, empty).
   TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_NOTHING, wsoft_packing_boot(false, false, "", KEY_ID));

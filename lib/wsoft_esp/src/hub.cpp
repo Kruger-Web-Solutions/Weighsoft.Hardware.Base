@@ -720,16 +720,19 @@ static void pull_packing() {
 
 // ---------- Packers & bag ledger sync (Hardware.Base, Hub ADR 0011, Sprint 2) ----------
 static void pull_packers() {
-  static char request[WSOFT_PACKERS_REQUEST_MAX];
-  if (!packers_request(request, sizeof request)) {
+  // Heap, for this pull only (it names every packer signed in here, up to the roster: about 1.2 KB
+  // at most; a static one would sit in the yellow board's scarce static RAM for good).
+  std::unique_ptr<char[]> request_p(new (std::nothrow) char[WSOFT_PACKERS_REQUEST_MAX]);
+  if (!request_p || !packers_request(request_p.get(), WSOFT_PACKERS_REQUEST_MAX)) {
     packers_failed();
     return;
   }
   String reply;
-  if (!pull_signed("/api/v1/ingest/packers", request, WSOFT_HUB_PACKERS_PREFIX, "packers", &reply)) {
+  if (!pull_signed("/api/v1/ingest/packers", request_p.get(), WSOFT_HUB_PACKERS_PREFIX, "packers", &reply)) {
     packers_failed();
     return;
   }
+  request_p.reset();  // sent: hand the memory back before the roster is read
   // Heap, for this pull only (see pull_hilo).
   std::unique_ptr<WsoftPackerRoster> roster_p(new (std::nothrow) WsoftPackerRoster());
   if (!roster_p) {

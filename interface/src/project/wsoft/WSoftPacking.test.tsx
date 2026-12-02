@@ -75,7 +75,8 @@ test('shows the sizes the Hub set, lightest first, with the packs counted, the p
   expect(text).toContain(
     'Who packs here: Thandi (P001). The scale puts this packer on every weighing it saves, also with auto pack ' +
       'sizes off. With bag tracking on, packers signed in on this scale (screen or USB) come first, also after a ' +
-      'break or a restart: the one picked gets the packs, and with none picked the scale waits for a tap.'
+      'break or a restart: the one picked gets the packs, and with none picked the scale waits until one is (a ' +
+      'tap, or PACKER USE over USB). This packer takes over only once they sign out here.'
   );
   expect(text).toContain('Last fetched from the Hub: 12 s ago.');
 });
