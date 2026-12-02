@@ -73,7 +73,8 @@ Notes:
   product, not the pack size. Its notice band still shows the weigh board's save messages (outside limits, no
   bags, no packer), and in auto pack mode those come from the pack sizes. Do not use a Writer as the packer's
   light: use the weigh board's own light or relays. See `docs/API-REFERENCE.md`, "W-Soft: pack sizes from the
-  Hub".
+  Hub". In auto pack mode the weigh board saves a bag when it comes off (Hub ADR 0013); while one waits, a
+  Writer with this firmware shows LIFT TO SAVE on its SAVE button, and an older Writer shows nothing for it.
 
 ## Known Bench Devices
 

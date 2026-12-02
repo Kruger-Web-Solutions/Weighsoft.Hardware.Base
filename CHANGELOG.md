@@ -73,6 +73,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Not tried on a board yet.
 
 ### Changed
+- **W-Soft: auto pack mode saves a bag when it comes off, and counts misses** (Jurien, 2 Dec 2026,
+  Hub ADR 0013). A bag still counts when it has stood still for the steady time, but it is saved when the
+  scale reads 0 again, with the weight, time, size, tare and packer of the moment it counted. A bag
+  filled on and still again replaces it (the last steady weight wins), so a pause part way up no
+  longer counts as a smaller bag. A bag outside every size is saved the same way as a miss (LOW or
+  HIGH, no override, no bag used); an empty bag or a scoop (under half the nearest size) never counts.
+  The screen says READY IN 3, then LIFT TO SAVE; `GET /rest/wsoftPacking` and the Pack sizes card show
+  the misses since the start. Taps save as before. Known limits: a quick lift saves the last weight
+  that stood still; a restart loses a bag that waits. Only in auto pack mode; every other save is
+  unchanged. Host tests `test_wsoft_weighing`, `test_wsoft_packing`, `test_wsoft_ui`, `test_wsoft_view`;
+  web tests `packing.test.ts`, `WSoftPacking.test.tsx`. Docs: `docs/API-REFERENCE.md`. Not tried on a
+  board yet.
 - **W-Soft: the Waveshare can read an RS232 scale or a load cell** (Rhyno, 23 Nov 2026). One thing
   is plugged in at a time, so the pins follow the source: RS485 on the RS485 plug; RS232 on the
   Sensor plug (GPIO6, receive only, through a MAX3232 like the yellow board); HX711 DT on the
