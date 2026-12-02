@@ -228,6 +228,13 @@ bool wsoft_packing_same_pairing(const char *stored_key_id, const char *key_id) {
          strcmp(stored_key_id, key_id) == 0;
 }
 
+WsoftPackingBoot wsoft_packing_boot(bool has_version, bool copy_ok, const char *stored_key_id,
+                                    const char *key_id) {
+  if (!has_version) return WSOFT_PACKING_BOOT_NOTHING;
+  if (copy_ok && wsoft_packing_same_pairing(stored_key_id, key_id)) return WSOFT_PACKING_BOOT_USE;
+  return WSOFT_PACKING_BOOT_CLEAR;
+}
+
 uint32_t wsoft_packing_steady_ms(const WsoftPackingConfig &cfg) {
   uint32_t s = cfg.steady_s;
   if (s < WSOFT_PACKING_STEADY_MIN_S) s = WSOFT_PACKING_STEADY_MIN_S;

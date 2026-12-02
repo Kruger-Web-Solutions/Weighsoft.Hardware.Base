@@ -193,7 +193,7 @@ void packers_set_assigned(const char *code) {
 WsoftSaveResult packers_save_hold(char *packer_out, size_t packer_size) {
   portENTER_CRITICAL(&lock);
   WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip, assigned);
-  if (packer_out != nullptr && packer_size > 0) strlcpy(packer_out, wsoft_packer_effective_code(strip, assigned), packer_size);
+  if (packer_out != nullptr && packer_size > 0) strlcpy(packer_out, wsoft_packer_effective_code(roster, strip, assigned), packer_size);
   portEXIT_CRITICAL(&lock);
   return hold;
 }
@@ -205,7 +205,7 @@ bool packers_active_meta(const char *packer, char *code, size_t code_size, char 
   // The packer the save guard judged. Else the strip's active packer, else the one the Hub set for
   // this scale: the guard's own choice (wsoft_packer_effective_code; with nobody set, the strip's
   // as before).
-  const char *active = packer != nullptr ? packer : wsoft_packer_effective_code(strip, assigned);
+  const char *active = packer != nullptr ? packer : wsoft_packer_effective_code(roster, strip, assigned);
   if (roster.require_packer_bags && active[0] != 0) {
     const WsoftPackerEntry *p = wsoft_packer_find(roster, active);
     if (p != nullptr) {
@@ -411,6 +411,8 @@ void packers_apply_auth(const WsoftPackerAuthReply &reply) {
   if (reply.ok) {
     if (strcmp(reply.action, "sign_out") == 0) {
       strip.sign_out(reply.code);
+      // No longer signed in here: the Hub's packer can count again (wsoft_packer_anyone_here).
+      if (wsoft_packer_mark_signed_out(&roster, reply.code)) roster_changed = true;
       next_pull_ms = now + AFTER_CHANGE_MS;
     } else if (strcmp(reply.action, "sign_in") == 0) {
       WsoftPackerEntry *entry = wsoft_packer_find_mut(&roster, reply.code);
@@ -447,8 +449,12 @@ bool packers_select(const char *code) {
 bool packers_sign_out(const char *code) {
   portENTER_CRITICAL(&lock);
   bool ok = strip.sign_out(code);
-  if (ok) next_pull_ms = millis() + AFTER_CHANGE_MS;
+  // Signed out here (strip or USB PACKER OUT; the Hub is told next): not signed in here any more,
+  // also while the Hub cannot be reached. The next pull is the truth again.
+  bool roster_changed = wsoft_packer_mark_signed_out(&roster, code);
+  if (ok || roster_changed) next_pull_ms = millis() + AFTER_CHANGE_MS;
   portEXIT_CRITICAL(&lock);
+  if (roster_changed) save_state(true, false, false);
   return ok;
 }
 
@@ -620,7 +626,7 @@ void packers_ui_snapshot(bool *required_out, char *unit_out, size_t unit_size, W
   // on the strip) the one the Hub set for this scale; the same choice as the save guard and the
   // stamp. So "NO BAGS LEFT" -> picker marks whose bags ran out (on its page: 6 a page). Only what
   // is shown changes: a tap still signs in exactly as before.
-  const char *counts_for = wsoft_packer_effective_code(strip, assigned);
+  const char *counts_for = wsoft_packer_effective_code(roster, strip, assigned);
   if (strip_out != nullptr) {
     for (uint8_t i = 0; i < sc; i++) {
       const char *code = strip.slot_code(i);

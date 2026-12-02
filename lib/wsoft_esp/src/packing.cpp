@@ -31,9 +31,11 @@ struct PackingLive {
   uint32_t counts[WSOFT_PACKING_MAX] = {};  // packs saved per size since boot, as cfg.sizes
   bool has_pick = false;                    // the last packing_pick() chose a size
   WsoftHiloProduct pick;                    // that size
-  // Boot only (setup, before the Hub task starts): the flash had pack sizes, and the key id stored
-  // with them, for packing_bind_pairing().
-  bool stored = false;
+  // Boot only (setup, before the Hub task starts), for packing_bind_pairing() (wsoft_packing_boot):
+  // flash has a version ("ver" is written last), the copy read back whole and valid, and the key
+  // id stored with it.
+  bool has_version = false;
+  bool copy_ok = false;
   char stored_kid[WSOFT_HUB_ID_MAX] = "";
 };
 static PackingLive *live_p = nullptr;
@@ -73,10 +75,12 @@ static void save(const WsoftPackingConfig &cfg, const char *key_id) {
   bool ok = store.begin("packing", false);
   if (ok) {
     // With the key id the answer was signed for: a boot with another pairing (or none) never
-    // uses them (packing_bind_pairing), even if a later clear fails.
+    // uses them (packing_bind_pairing), even if a later clear fails. "ver" goes to 0 first and to
+    // the version last: a write cut short (power, a full flash) leaves no version, and the next
+    // boot uses nothing from flash, never new sizes under the old key id (wsoft_packing_boot).
     const char *kid = key_id != nullptr ? key_id : "";
-    ok = store.putUInt("ver", STORED_VERSION) > 0 && store.putBytes("cfg", &cfg, sizeof cfg) == sizeof cfg &&
-         store.putString("kid", kid) == strlen(kid);
+    ok = store.putUInt("ver", 0) > 0 && store.putBytes("cfg", &cfg, sizeof cfg) == sizeof cfg &&
+         store.putString("kid", kid) == strlen(kid) && store.putUInt("ver", STORED_VERSION) > 0;
     store.end();
   }
   xSemaphoreGive(flash_mutex);
@@ -116,21 +120,28 @@ void packing_begin() {
   flash_mutex = xSemaphoreCreateMutex();
   std::unique_ptr<WsoftPackingConfig> stored_p(new WsoftPackingConfig());  // boot-only, freed on return
   WsoftPackingConfig &stored = *stored_p;
-  live_p->stored = false;  // a new start: packing_bind_pairing() comes next
+  live_p->has_version = false;  // a new start: packing_bind_pairing() comes next
+  live_p->copy_ok = false;
   live_p->stored_kid[0] = 0;
   Preferences store;
   // Read-only: false on a board that never had pack sizes (nothing stored, so nothing is set).
   if (store.begin("packing", true)) {
-    bool ok = store.getUInt("ver", 0) == STORED_VERSION && store.getBytesLength("cfg") == sizeof stored &&
+    // A cleared namespace stays (empty): no version there is nothing stored, as on a new board.
+    uint32_t version = store.getUInt("ver", 0);
+    bool ok = version == STORED_VERSION && store.getBytesLength("cfg") == sizeof stored &&
               store.getBytes("cfg", &stored, sizeof stored) == sizeof stored;
     // The pairing they came from, checked by packing_bind_pairing() before the Hub task starts.
     // None (a copy without one): never a match.
-    live_p->stored = true;
     strlcpy(live_p->stored_kid, ok ? store.getString("kid", "").c_str() : "", sizeof live_p->stored_kid);
     store.end();
     // Raw bytes from flash are used only while they still follow the parse rules (count <= 8,
     // sizes, limits, no overlap, the packer): wsoft_packing_valid. Anything else: nothing set.
-    if (!ok || stored.count > WSOFT_PACKING_MAX || !wsoft_packing_valid(stored)) wsoft_packing_clear(&stored);
+    if (!ok || stored.count > WSOFT_PACKING_MAX || !wsoft_packing_valid(stored)) {
+      ok = false;
+      wsoft_packing_clear(&stored);
+    }
+    live_p->has_version = version != 0;
+    live_p->copy_ok = ok;
   }
   portENTER_CRITICAL(&lock);
   live_p->cfg = stored;
@@ -232,15 +243,19 @@ void packing_forget() {
 
 void packing_bind_pairing(const char *key_id) {
   if (live_p == nullptr) return;
-  if (!live_p->stored || wsoft_packing_same_pairing(live_p->stored_kid, key_id)) return;
-  // Left by another pairing (or a copy with none): never used.
+  if (wsoft_packing_boot(live_p->has_version, live_p->copy_ok, live_p->stored_kid, key_id) !=
+      WSOFT_PACKING_BOOT_CLEAR) {
+    return;  // nothing stored, or a whole copy for this pairing (already set by packing_begin)
+  }
+  // Left by another pairing (or a copy with none), or not whole: never used.
   portENTER_CRITICAL(&lock);
   clear_live();
   portEXIT_CRITICAL(&lock);
   packers_set_assigned("");
-  live_p->stored = !clear_flash();
-  WSOFT_LOG.println(live_p->stored ? "PACKING pack sizes in flash are from another pairing: not used (the flash clear failed)"
-                                   : "PACKING pack sizes in flash are from another pairing: cleared");
+  bool cleared = clear_flash();
+  live_p->has_version = !cleared;
+  WSOFT_LOG.println(cleared ? "PACKING pack sizes in flash not for this pairing (or not whole): cleared"
+                            : "PACKING pack sizes in flash not for this pairing (or not whole): not used (the flash clear failed)");
 }
 
 bool packing_pick(int32_t net, int decimals, int unit, WsoftHiloProduct *product_out, uint32_t *steady_ms_out) {

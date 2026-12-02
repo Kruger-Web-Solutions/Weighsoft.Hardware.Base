@@ -165,14 +165,24 @@ class WsoftPackerStrip {
 // Count & block rules (when require_packer_bags == true).
 // Returns WSOFT_SAVE_NONE when require_packer_bags is false or the active packer has remaining > 0.
 // assigned = the packer the Hub set for this scale (Hub ADR 0012, auto pack sizes), or null/"".
-// It counts as the active packer only while nobody is signed in on the strip (a strip packer
-// always wins; signed in but none selected -> NEED_PACKER, as before), under the same rules: not in
-// the roster -> NEED_PACKER, 0 remaining -> NO_BAGS.
+// It counts as the active packer only while nobody is signed in on this scale (a packer signed in
+// here always wins; signed in but none selected -> NEED_PACKER, as before), under the same rules:
+// not in the roster -> NEED_PACKER, 0 remaining -> NO_BAGS.
 WsoftSaveResult wsoft_packer_save_hold(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
                                        const char *assigned = nullptr);
-// The packer a save counts for under those rules: the strip's active packer; "" while the strip
-// holds packers but none is selected; else assigned when not null or empty, else "". Never null.
-const char *wsoft_packer_effective_code(const WsoftPackerStrip &strip, const char *assigned);
+// True while a packer is signed in on this scale: on the strip, or (not a floor manager) marked
+// signed_in_here by the Hub. The strip drops a packer after the idle time, but the Hub keeps the
+// sign-in and the next pull puts them back: in between they still count as signed in here.
+bool wsoft_packer_anyone_here(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip);
+// The packer a save counts for under those rules: the strip's active packer; "" while a packer is
+// signed in on this scale but none is selected (wsoft_packer_anyone_here); else assigned when not
+// null or empty, else "". Never null.
+const char *wsoft_packer_effective_code(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
+                                        const char *assigned);
+// After this board signs a packer out (strip or USB): the roster no longer marks them signed in
+// here, so the rule above does not wait for the next pull. The pull stays the truth after that.
+// True when a mark was taken off (the roster changed).
+bool wsoft_packer_mark_signed_out(WsoftPackerRoster *roster, const char *code);
 // True when a saved weighing counts against the batch: PASS, operator_override, or plain save without Hi-Lo.
 bool wsoft_packer_counts_save(const WsoftHiloStamp *hilo);
 // Decrements packer's remaining by 1 (clamped at 0) when wsoft_packer_counts_save(hilo) is true.

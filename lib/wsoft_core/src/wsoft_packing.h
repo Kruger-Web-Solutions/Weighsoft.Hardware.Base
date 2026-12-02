@@ -77,6 +77,21 @@ bool wsoft_packing_active(const WsoftPackingConfig &cfg);
 // pairing is never a match.
 bool wsoft_packing_same_pairing(const char *stored_key_id, const char *key_id);
 
+// What a boot does with the pack sizes in flash (the W-Soft glue keeps them in NVS "packing" as
+// "ver", "cfg" and "kid", and writes "ver" last, so a write cut short leaves no version):
+//   NOTHING  no version in flash: never written, cleared, or a write cut short. Nothing is set.
+//   USE      a whole copy (copy_ok: this build's version, cfg read back whole and valid) saved
+//            for this boot's pairing: its sizes and packer stand until the first pull.
+//   CLEAR    anything else (another pairing, not paired now, a copy that is not whole): never
+//            used, and flash is emptied.
+enum WsoftPackingBoot : uint8_t {
+  WSOFT_PACKING_BOOT_NOTHING = 0,
+  WSOFT_PACKING_BOOT_USE = 1,
+  WSOFT_PACKING_BOOT_CLEAR = 2,
+};
+WsoftPackingBoot wsoft_packing_boot(bool has_version, bool copy_ok, const char *stored_key_id,
+                                    const char *key_id);
+
 // The steady time as the auto-save wait: steady_s clamped to 1..9, times 1000.
 uint32_t wsoft_packing_steady_ms(const WsoftPackingConfig &cfg);
 

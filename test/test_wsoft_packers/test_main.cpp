@@ -325,21 +325,22 @@ void test_save_hold_falls_back_to_the_hub_assigned_packer() {
 }
 
 void test_effective_packer_is_the_strip_packer_else_the_assigned_one() {
+  WsoftPackerRoster roster;  // nobody marked signed in here by the Hub
   WsoftPackerStrip strip;
-  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(strip, nullptr));
-  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(strip, ""));
-  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(roster, strip, nullptr));
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(roster, strip, ""));
+  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(roster, strip, "P001"));
   TEST_ASSERT_TRUE(strip.sign_in("P002", 1000));
-  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, "P001"));
-  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, nullptr));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(roster, strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(roster, strip, nullptr));
   // Signed in on the screen, but nobody selected (after a restart the strip is refilled that way):
   // nobody, so the save asks for a tap, as before. The Hub's packer does not take their packs.
   strip.clear_active();
-  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(roster, strip, "P001"));
   // Everyone signed out: the Hub's packer again.
   TEST_ASSERT_TRUE(strip.sign_out("P002"));
   TEST_ASSERT_EQUAL(0, (int)strip.count());
-  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(roster, strip, "P001"));
 }
 
 // The restart case end to end: the roster says P002 is signed in here, so the strip is refilled
@@ -356,7 +357,79 @@ void test_signed_in_packers_come_first_after_a_restart() {
   TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, "P001"));
   TEST_ASSERT_TRUE(strip.select_code("P002", 2000));
   TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P001"));
-  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(roster, strip, "P001"));
+}
+
+// The strip drops a packer after 5 minutes without a save, but the Hub keeps the sign-in and the
+// next pull puts them back with nobody selected. In between, their packs must not go to the Hub's
+// packer: before Hub ADR 0012 an empty strip held the save, and it still does while the Hub says
+// a packer is signed in here (fresh-eyes check, round 3).
+void test_idle_break_does_not_move_packs_to_the_hub_packer() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  roster.packers[0].remaining = 50;  // P001: the packer the Hub set for this scale
+  roster.packers[1].remaining = 50;  // P002: signed in on this scale's screen
+  roster.packers[1].signed_in_here = true;
+  WsoftPackerStrip strip;
+  strip.sync_roster(roster, 1000);
+  TEST_ASSERT_TRUE(strip.select_code("P002", 1000));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(roster, strip, "P001"));
+  // A 5-minute break: the strip is empty, the Hub still has P002 signed in here.
+  TEST_ASSERT_EQUAL(1, (int)strip.expire_idle(1000 + 300000, 300000));
+  TEST_ASSERT_EQUAL(0, (int)strip.count());
+  TEST_ASSERT_TRUE(wsoft_packer_anyone_here(roster, strip));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(roster, strip, "P001"));
+  // No pack is counted while it waits: P001 keeps every bag.
+  TEST_ASSERT_FALSE(wsoft_packer_record_save(&roster, wsoft_packer_effective_code(roster, strip, "P001"), nullptr));
+  TEST_ASSERT_EQUAL(50, (int)roster.packers[0].remaining);
+  // The next pull puts P002 back, nobody selected: the same wait, until a tap.
+  strip.sync_roster(roster, 302000);
+  TEST_ASSERT_EQUAL(1, (int)strip.count());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_TRUE(strip.select_code("P002", 303000));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(roster, strip, "P001"));
+  // P002 signs out on this scale: off the strip and no longer signed in here, so the Hub's packer
+  // counts again at once, also while the Hub cannot be reached.
+  TEST_ASSERT_TRUE(strip.sign_out("P002"));
+  TEST_ASSERT_TRUE(wsoft_packer_mark_signed_out(&roster, "p002"));  // codes match case-insensitively
+  TEST_ASSERT_FALSE(wsoft_packer_anyone_here(roster, strip));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(roster, strip, "P001"));
+}
+
+// Only packers count as signed in here: a floor manager signs in to issue bags, never to pack.
+void test_signed_in_here_counts_packers_not_floor_managers() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  WsoftPackerStrip strip;
+  TEST_ASSERT_FALSE(wsoft_packer_anyone_here(roster, strip));
+  roster.packers[1].floor_manager = true;
+  roster.packers[1].signed_in_here = true;
+  TEST_ASSERT_FALSE(wsoft_packer_anyone_here(roster, strip));
+  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(roster, strip, "P001"));
+  roster.packers[1].floor_manager = false;
+  TEST_ASSERT_TRUE(wsoft_packer_anyone_here(roster, strip));
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(roster, strip, "P001"));
+  // A packer past the roster's count is not in the roster.
+  roster.packers[1].signed_in_here = false;
+  roster.packers[2].signed_in_here = true;
+  TEST_ASSERT_FALSE(wsoft_packer_anyone_here(roster, strip));
+}
+
+void test_mark_signed_out_changes_only_a_packer_signed_in_here() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  roster.packers[0].signed_in_here = true;
+  TEST_ASSERT_FALSE(wsoft_packer_mark_signed_out(nullptr, "P001"));
+  TEST_ASSERT_FALSE(wsoft_packer_mark_signed_out(&roster, nullptr));
+  TEST_ASSERT_FALSE(wsoft_packer_mark_signed_out(&roster, ""));
+  TEST_ASSERT_FALSE(wsoft_packer_mark_signed_out(&roster, "P009"));  // not in the roster
+  TEST_ASSERT_FALSE(wsoft_packer_mark_signed_out(&roster, "P002"));  // not signed in here
+  TEST_ASSERT_TRUE(wsoft_packer_mark_signed_out(&roster, "P001"));
+  TEST_ASSERT_FALSE(roster.packers[0].signed_in_here);
+  TEST_ASSERT_FALSE(wsoft_packer_mark_signed_out(&roster, "P001"));  // once only
 }
 
 // A screenless scale in auto pack mode with bag tracking on: the assigned packer's bags are counted
@@ -381,7 +454,7 @@ void test_assigned_packer_counts_bags_and_stops_at_zero() {
       if (saver.update({true, true, true, false, 1002, 3, 1, t, now}, true, false, false, &issued,
                        wsoft_packer_save_hold(roster, strip, assigned)) == WSOFT_SAVE_SAVED) {
         saved++;
-        TEST_ASSERT_TRUE(wsoft_packer_record_save(&roster, wsoft_packer_effective_code(strip, assigned), nullptr));
+        TEST_ASSERT_TRUE(wsoft_packer_record_save(&roster, wsoft_packer_effective_code(roster, strip, assigned), nullptr));
       }
     }
   }
@@ -525,7 +598,7 @@ void test_roster_name_is_made_safe_before_it_goes_in_a_weighing() {
   const char *made_safe[2] = {"Thandi 'TJ' Mokoena", "Sipho/Ndlovu Jr"};
   for (int round = 0; round < 2; round++) {
     if (round == 1) TEST_ASSERT_TRUE(strip.sign_in("P002", 1000));  // a strip packer wins
-    const WsoftPackerEntry *p = wsoft_packer_find(roster, wsoft_packer_effective_code(strip, "P001"));
+    const WsoftPackerEntry *p = wsoft_packer_find(roster, wsoft_packer_effective_code(roster, strip, "P001"));
     TEST_ASSERT_NOT_NULL(p);
     meta.packer_id = p->code;
     meta.packer_name = p->name;
@@ -555,6 +628,9 @@ int main(int, char **) {
   RUN_TEST(test_save_hold_falls_back_to_the_hub_assigned_packer);
   RUN_TEST(test_effective_packer_is_the_strip_packer_else_the_assigned_one);
   RUN_TEST(test_signed_in_packers_come_first_after_a_restart);
+  RUN_TEST(test_idle_break_does_not_move_packs_to_the_hub_packer);
+  RUN_TEST(test_signed_in_here_counts_packers_not_floor_managers);
+  RUN_TEST(test_mark_signed_out_changes_only_a_packer_signed_in_here);
   RUN_TEST(test_assigned_packer_counts_bags_and_stops_at_zero);
   RUN_TEST(test_floor_manager_issue_and_handin);
   RUN_TEST(test_weighing_json_unchanged_when_packer_fields_null_or_empty);

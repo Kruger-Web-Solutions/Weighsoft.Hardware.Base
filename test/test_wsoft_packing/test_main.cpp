@@ -366,6 +366,26 @@ void test_stored_sizes_belong_to_their_pairing() {
   TEST_ASSERT_FALSE(wsoft_packing_same_pairing("K-PACKING-FIXTURE", KEY_ID));  // exact, not a code
 }
 
+// The boot's choice for what flash holds (fresh-eyes check, round 3): a cleared namespace is
+// nothing (no clear, no log at every start), a write cut short is nothing, and only a whole copy
+// saved for this pairing is used.
+void test_boot_uses_only_a_whole_copy_saved_for_this_pairing() {
+  // No version: never written, cleared (the namespace stays, empty), or cut short before "ver".
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_NOTHING, wsoft_packing_boot(false, false, "", KEY_ID));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_NOTHING, wsoft_packing_boot(false, false, "", ""));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_NOTHING, wsoft_packing_boot(false, true, KEY_ID, KEY_ID));
+  // A whole copy for this pairing: used.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_USE, wsoft_packing_boot(true, true, KEY_ID, KEY_ID));
+  // Another pairing, not paired now, or a copy with no key id: cleared.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, true, "k-old-hub", KEY_ID));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, true, KEY_ID, ""));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, true, "", KEY_ID));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, true, KEY_ID, nullptr));
+  // Not whole (another build's version, a short or broken cfg): cleared, even with a matching key id.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, false, KEY_ID, KEY_ID));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_BOOT_CLEAR, wsoft_packing_boot(true, false, "", ""));
+}
+
 void test_parse_is_strict_and_leaves_the_old_config_alone() {
   const char *bad[] = {
       "",
@@ -922,6 +942,7 @@ int main(int, char **) {
   RUN_TEST(test_a_cut_never_splits_a_utf8_character);
   RUN_TEST(test_a_long_packer_name_is_cut_on_a_whole_character);
   RUN_TEST(test_stored_sizes_belong_to_their_pairing);
+  RUN_TEST(test_boot_uses_only_a_whole_copy_saved_for_this_pairing);
   RUN_TEST(test_parse_is_strict_and_leaves_the_old_config_alone);
   RUN_TEST(test_pick_at_every_edge_kg_with_3_decimals);
   RUN_TEST(test_pick_at_every_edge_kg_with_2_decimals);

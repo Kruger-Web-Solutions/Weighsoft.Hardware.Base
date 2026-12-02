@@ -275,20 +275,38 @@ size_t WsoftPackerStrip::expire_idle(uint32_t now_ms, uint32_t idle_timeout_ms) 
 
 // ---------- Count & block rules ----------
 
-const char *wsoft_packer_effective_code(const WsoftPackerStrip &strip, const char *assigned) {
+bool wsoft_packer_anyone_here(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip) {
+  if (strip.count() > 0) return true;
+  for (size_t i = 0; i < roster.count && i < WSOFT_PACKERS_MAX; i++) {
+    const WsoftPackerEntry &p = roster.packers[i];
+    if (p.signed_in_here && !p.floor_manager) return true;
+  }
+  return false;
+}
+
+const char *wsoft_packer_effective_code(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
+                                        const char *assigned) {
   const char *active = strip.active();
   if (active[0] != 0) return active;
-  // Packers signed in on this scale's screen come first: while any is on the strip, one of them
-  // must be selected (the save waits with NEED_PACKER, as before Hub ADR 0012), so a restart or a
-  // sign-out never moves their packs to the Hub's packer without anyone seeing it.
-  if (strip.count() > 0) return "";
+  // Packers signed in on this scale come first: while any is signed in here, one of them must be
+  // selected (the save waits with NEED_PACKER, as before Hub ADR 0012), so a restart, a sign-out
+  // elsewhere or the strip's idle time never moves their packs to the Hub's packer without anyone
+  // seeing it.
+  if (wsoft_packer_anyone_here(roster, strip)) return "";
   return assigned != nullptr ? assigned : "";
+}
+
+bool wsoft_packer_mark_signed_out(WsoftPackerRoster *roster, const char *code) {
+  WsoftPackerEntry *p = wsoft_packer_find_mut(roster, code);
+  if (p == nullptr || !p->signed_in_here) return false;
+  p->signed_in_here = false;
+  return true;
 }
 
 WsoftSaveResult wsoft_packer_save_hold(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
                                        const char *assigned) {
   if (!roster.require_packer_bags) return WSOFT_SAVE_NONE;
-  const char *active = wsoft_packer_effective_code(strip, assigned);
+  const char *active = wsoft_packer_effective_code(roster, strip, assigned);
   if (active[0] == 0) return WSOFT_SAVE_NEED_PACKER;
   const WsoftPackerEntry *p = wsoft_packer_find(roster, active);
   if (p == nullptr) return WSOFT_SAVE_NEED_PACKER;
