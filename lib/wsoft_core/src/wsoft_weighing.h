@@ -49,6 +49,12 @@ struct WsoftWeighingMeta {
 // out is too small.
 bool wsoft_weighing_json(const TradeWeight &w, const WsoftWeighingMeta &meta, char *out, size_t size);
 
+// wsoft_weighing_json refuses a text with a double quote, a backslash or a byte below 0x20, and a
+// weighing it refuses is lost (lib/wsoft_esp hub.cpp drops it). A name from a person (a packer's
+// name on the Hub may hold any character) goes through this first: " becomes ', \ becomes / and a
+// byte below 0x20 a space. In place. A text that is already safe stays byte for byte; null is left.
+void wsoft_make_weighing_safe(char *text);
+
 // The alarm test switch (WSoftSettingsData.alarm_test_save, OFF by default). alarm = the
 // junction box reports a blocking alarm (allowed alarms are already left out). The switch lets
 // a save through that alarm only while Approval is OFF; with Approval ON it does nothing.
@@ -63,6 +69,14 @@ static const uint32_t WSOFT_OVERRIDE_MS = 5000;
 // Auto save counts down before it saves (Rhyno, 22 Nov 2026): the weight must stand still this
 // long, and the screen shows 3, 2, 1. A tap on SAVE does not wait for it.
 static const uint32_t WSOFT_AUTO_SAVE_MS = 3000;
+// The range a saver's auto-save wait can be set to (Hub ADR 0012: the Hub's steady time for auto
+// pack sizes, 1 to 9 s; the screen's countdown shows at most 9).
+static const uint32_t WSOFT_AUTO_SAVE_MIN_MS = 1000;
+static const uint32_t WSOFT_AUTO_SAVE_MAX_MS = 9000;
+// The auto-save wait the board sets for each reading (weighings_update): the Hub's steady time in
+// auto pack mode, else WSOFT_AUTO_SAVE_MS, so every board that never uses pack sizes is unchanged.
+// pack = auto pack mode with a size picked for this reading.
+uint32_t wsoft_auto_save_wait_ms(bool pack, uint32_t steady_ms);
 // A moving weight is normal while a load goes on. Only after this long does the big notice
 // say "weight is moving" (Rhyno, 9 Nov 2026: the real reason must be big and obvious).
 static const uint32_t WSOFT_MOVING_NOTICE_MS = 3000;
@@ -118,9 +132,16 @@ class WsoftWeighingSaver {
   // it is the saved load, else NEED_ZERO), FULL, BELOW_MIN, OUT_OF_LIMITS, and NOT_STABLE only
   // after WSOFT_MOVING_NOTICE_MS of movement with a load on. WRITER whenever the board is a Writer.
   WsoftSaveResult waiting() const { return waiting_; }
-  // Seconds until auto save saves the load on the scale, rounded up (3, 2, 1). 0 when auto
-  // save is off, nothing is to be saved, or something stops the save.
+  // Seconds until auto save saves the load on the scale, rounded up (3, 2, 1 with the default
+  // wait). 0 when auto save is off, nothing is to be saved, or something stops the save.
   int countdown() const { return countdown_; }
+  // How long a new load must stand still before auto save saves it (the countdown counts it
+  // down). WSOFT_AUTO_SAVE_MS until set, so a board that never sets it is unchanged; clamped to
+  // WSOFT_AUTO_SAVE_MIN_MS..WSOFT_AUTO_SAVE_MAX_MS. Read on every update, so a new value counts
+  // from the next reading. Auto pack mode sets the Hub's steady time (Hub ADR 0012) and sets
+  // WSOFT_AUTO_SAVE_MS back when it is off. A tap never waits for it.
+  void set_auto_save_ms(uint32_t ms);
+  uint32_t auto_save_ms() const { return auto_save_ms_; }
   uint32_t next_seq() const { return next_seq_; }
   const TradeWeight &last() const { return last_; }
   // The last SAVED weighing was outside the Hi-Lo limits and saved by the operator's second tap.
@@ -142,6 +163,7 @@ class WsoftWeighingSaver {
   uint32_t armed_ms_ = 0;
   int32_t armed_value_ = 0;
   bool last_overridden_ = false;
+  uint32_t auto_save_ms_ = WSOFT_AUTO_SAVE_MS;
   TradeWeight last_;
 };
 

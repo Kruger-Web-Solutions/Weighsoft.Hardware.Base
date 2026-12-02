@@ -8,6 +8,7 @@
 #include "hub.h"
 #include "loadcell.h"
 #include "packers.h"
+#include "packing.h"
 #include "pin.h"
 #include "relay.h"
 #include "scale.h"
@@ -418,6 +419,9 @@ void wsoft_screen_setup(WsoftScreenSource source) {
   }
   hilo_begin();
   packers_begin();
+  // Pack sizes from the Hub (Hub ADR 0012): after packers_begin (it hands the stored packer over).
+  packing_alloc();
+  packing_begin();
   hub_begin();
   portENTER_CRITICAL(&snapshot_lock);
   snapshot.display_ready = display_ready;
@@ -588,8 +592,15 @@ void wsoft_screen_loop() {
   // A weighing for the Hub (Save tap or Auto save), saved whether trade checks are on or not.
   WsoftHiloProduct product;
   bool picked = hilo_current(&product);
+  // Auto pack sizes (Hub ADR 0012): the pack size whose limits hold this net weight (else the
+  // nearest one, LOW or HIGH) replaces the Hi-Lo product. One pick per poll, judged on the same
+  // net as the relays below: the save, its stamp, the relays, the light, the screen and the
+  // Control room all use it. Off (no auto or no size): the Hi-Lo product as before.
+  uint32_t steady_ms = 0;
+  bool packing = packing_pick(net, next.decimals, next.unit, &product, &steady_ms);
+  if (packing) picked = true;
   weighings_update(next.linked, fresh, next.alarm, next.value, next.decimals, next.unit, check == TRADE_OK,
-                   tared ? scale_tare().value : 0, save_hold, picked ? &product : nullptr);
+                   tared ? scale_tare().value : 0, save_hold, picked ? &product : nullptr, packing, steady_ms);
   // The Hi-Lo relay zone, judged on the net weight like the word on the screen and the saved
   // weighing (it was the gross: with a tare on, relays and screen disagreed). Posted every
   // poll; the relay service (if this board has one) drives the pins, and the screen colours

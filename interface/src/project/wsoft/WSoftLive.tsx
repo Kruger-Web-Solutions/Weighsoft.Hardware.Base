@@ -6,6 +6,7 @@ import { FormLoader, MessageBox, SectionContent } from '../../components';
 import { useWs } from '../../utils';
 
 import * as WSoftApi from './api';
+import WSoftPacking from './WSoftPacking';
 import WSoftSavePanel from './WSoftSavePanel';
 import WSoftSwitches from './WSoftSwitches';
 import { WSOFT_STATUS_WEBSOCKET_URL } from './api';
@@ -131,7 +132,7 @@ const alarmTestText = (status: WSoftStatus) =>
     ? 'Alarm test switch is ON but does nothing while Approval is ON. Switch it off in Settings.'
     : 'TEST MODE: saves go through a junction box alarm. Those weighings are marked on the Hub. Switch it off in Settings.';
 
-// Live: the board's screen on top, then the switches, Save and the board's state (every W-Soft board).
+// Live: the board's screen on top, then the switches, Save, the Hub's pack sizes and the board's state (every W-Soft board).
 const WSoftLive: FC = () => {
   const { connected, data } = useWs<WSoftStatus>(WSOFT_STATUS_WEBSOCKET_URL);
   return (
@@ -140,6 +141,7 @@ const WSoftLive: FC = () => {
       {data?.alarm_test && <MessageBox level="warning" message={alarmTestText(data)} my={2} />}
       <WSoftSwitches />
       <WSoftSavePanel />
+      <WSoftPacking />
       {!connected || !data ? <FormLoader message="Connecting to WebSocket…" /> : <StatusTable status={data} />}
     </SectionContent>
   );

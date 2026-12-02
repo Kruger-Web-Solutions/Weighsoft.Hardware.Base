@@ -256,6 +256,46 @@ void test_weighing_hi_lo_block() {
   TEST_ASSERT_FALSE(wsoft_hilo_json(s, "51.2", out, sizeof out));
 }
 
+// Hub ADR 0012: a save made in auto pack mode says so in tolerance.source ("hub-packing-v1"), so
+// the Hub can tell auto-picked packs apart. Off (the default) the block is byte for byte as before.
+void test_hi_lo_block_source_for_auto_pack_sizes() {
+  WsoftHiloStamp s;
+  TEST_ASSERT_FALSE(s.packing);  // off by default
+  s.on = true;
+  strcpy(s.code, "BAG1KG");
+  s.target_g = 1000;
+  s.low_g = 980;
+  s.high_g = 1050;
+  s.state = WSOFT_HILO_PASS;
+  s.auto_saved = true;
+  char out[400];
+  TEST_ASSERT_TRUE(wsoft_hilo_json(s, "1.002", out, sizeof out));
+  TEST_ASSERT_EQUAL_STRING(
+      ",\"hi_lo\":{\"state\":\"PASS\",\"reading_kg\":1.002,\"target_kg\":1,\"low_limit_kg\":0.98,"
+      "\"high_limit_kg\":1.05,\"deadband_kg\":0,\"tolerance\":{\"source\":\"hub-hilo-v1\"},"
+      "\"auto_saved\":true,\"product_code\":\"BAG1KG\"}",
+      out);
+  s.packing = true;
+  TEST_ASSERT_TRUE(wsoft_hilo_json(s, "1.002", out, sizeof out));
+  TEST_ASSERT_EQUAL_STRING(
+      ",\"hi_lo\":{\"state\":\"PASS\",\"reading_kg\":1.002,\"target_kg\":1,\"low_limit_kg\":0.98,"
+      "\"high_limit_kg\":1.05,\"deadband_kg\":0,\"tolerance\":{\"source\":\"hub-packing-v1\"},"
+      "\"auto_saved\":true,\"product_code\":\"BAG1KG\"}",
+      out);
+  // The longer source still fits exactly, and one byte less is refused (never cut).
+  size_t length = strlen(out);
+  TEST_ASSERT_TRUE(wsoft_hilo_json(s, "1.002", out, length + 1));
+  TEST_ASSERT_FALSE(wsoft_hilo_json(s, "1.002", out, length));
+  // A tap outside the limits in auto pack mode carries both markers; packing off keeps today's.
+  s.state = WSOFT_HILO_HIGH;
+  s.overridden = true;
+  TEST_ASSERT_TRUE(wsoft_hilo_json(s, "1.2", out, sizeof out));
+  TEST_ASSERT_TRUE(strstr(out, "\"tolerance\":{\"source\":\"hub-packing-v1\",\"operator_override\":true}") != nullptr);
+  s.packing = false;
+  TEST_ASSERT_TRUE(wsoft_hilo_json(s, "1.2", out, sizeof out));
+  TEST_ASSERT_TRUE(strstr(out, "\"tolerance\":{\"source\":\"hub-hilo-v1\",\"operator_override\":true}") != nullptr);
+}
+
 void test_hub_fixture_both_ways() {
   const char *secret = "wsoft-hilo-fixture-secret";
   uint8_t key[32];
@@ -297,6 +337,7 @@ int main(int, char **) {
   RUN_TEST(test_check_is_exact_at_the_limits);
   RUN_TEST(test_words);
   RUN_TEST(test_weighing_hi_lo_block);
+  RUN_TEST(test_hi_lo_block_source_for_auto_pack_sizes);
   RUN_TEST(test_hub_fixture_both_ways);
   return UNITY_END();
 }

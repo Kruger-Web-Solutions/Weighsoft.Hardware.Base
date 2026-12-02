@@ -8,6 +8,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **W-Soft: the Hub sets a scale's pack sizes and the scale counts each pack by itself** (Jurien,
+  1 Dec 2026, Hub ADR 0012). Made for boards with no screen; works on every W-Soft board. On the
+  Hub's page for the scale an admin picks up to 8 pack sizes (Hub products with their own limits,
+  e.g. 1, 3 and 5 kg bags), switches "Count pack sizes automatically" on, and sets the steady time
+  (1 to 9 s) and who packs there. The board fetches that once a minute with a new signed
+  `POST /api/v1/ingest/packing` and keeps it in flash (NVS `packing`); a pairing change or
+  `HUB CLEAR` clears it. While it is on, each reading takes the size whose limits hold the
+  net weight (else the nearest size, LOW or HIGH) for the board's light, relays, screen and save;
+  a Writer keeps following the Hi-Lo pick. A steady weight inside a size saves by itself after the
+  steady time, also with Auto save off. Outside every size auto save waits, but a second Save tap
+  within 5 s still saves it as an override under the nearest size. The weighing carries the size
+  in its `hi_lo` block (`tolerance.source` `"hub-packing-v1"`) and the packer in `packer_id` /
+  `packer_name`. It wins over the picked Hi-Lo product and the board's own Pack-Size Auto-Save.
+  The scale must read 0 between bags; a bag put back after that counts again. The light shows the
+  weight zone only, not a stopped save (open owner question). The Live tab has a read-only Pack sizes
+  card (`GET /rest/wsoftPacking`). Off until an admin switches it on at the Hub, but a packer set
+  there goes on saves even with it off; with bag tracking on, packers signed in on this scale still
+  come first, also after the strip drops one for a 5-minute break while the Hub still has them signed
+  in here (none selected: "Tap packer name", as before). The board remembers who signed in on this
+  scale in flash (NVS `packers`, key `local`), also a sign-in it checked itself while the Hub was
+  away, so a break or a restart never hands those packs to the Hub's packer; a screenless scale puts
+  a remembered packer back with `PACKER USE <code>`. A sign-out on this scale is now sent to the Hub
+  even when it happened while the Hub was away (before, it was lost: a Hub ADR 0011 gap), and until
+  the Hub has heard it, the Hub's "signed in here" for that packer is not believed. The remembered
+  sign-ins carry the pairing they were written under (a start with another pairing forgets them, and
+  so are the packer list's "signed in here" marks of another pairing), every sign-in on this scale is
+  remembered (nobody is forgotten to make room, also with the strip full), every sign-out the Hub has
+  not heard is kept, they are kept in a short form (a few dozen bytes instead of about 1.4 KB), and a
+  failed write of them is tried again (at once, then 10 s, doubling up to 10 minutes). Only a
+  sign-out on this scale hands it to the Hub's packer: when a pull takes the last packer signed in
+  here away (signed in on another scale, where the Hub may still have an older session of a sign-in
+  it never heard), saves wait for a packer to sign in here, also after a restart. With bag tracking on, the packer, name and batch are taken
+  with the bag check, as is the bag tracking switch itself, and the bag comes off the stamped batch only; a packer
+  the Hub makes a floor manager leaves the strip. A pull's bags left leave out the weighings the Hub has
+  not got yet, so the board takes those bags off again: a pull never gives back a bag a save here used.
+  A sign-in the board checks itself drops that packer's sign-out still waiting for the Hub, and at a start
+  nobody from another pairing's packer list shows on the strip. A Hub without
+  pack sizes answers 403 and is asked again after 10 minutes. Pack sizes are kept as one flash value
+  with the pairing key id they were signed for: a pairing change clears them, a start with another
+  pairing (or none) never uses them, and a failed write is tried again 1, 2, 4 ... pulls later (at most
+  about an hour apart). A write cut short keeps the last copy; on a full flash ESP-IDF can lose it,
+  and the board then starts with no pack sizes (never wrong ones) until the next pull. A failed
+  write of the packer list or the bag outbox is now logged once. A cut
+  name (roster, products, packer) never ends in half a UTF-8 character. Host tests `test_wsoft_packing` (shared vector `hub-packing-v1`),
+  `test_wsoft_weighing`, `test_wsoft_hilo`, `test_wsoft_packers`; web tests `packing.test.ts`,
+  `WSoftPacking.test.tsx`. Docs: `docs/API-REFERENCE.md`, `docs/missions/2026-12-01-auto-pack-sizes.md`.
+  Not tried on a board yet.
 - **W-Soft: pick the HX711 load cell pins on the Settings tab** (Rhyno, 1 Dec 2026). With
   "Weight comes from" set to Load cell, two lists pick the DT and SCK GPIO pins. Each board only
   offers pins that are safe and free on it (`lib/wsoft_core/src/wsoft_loadcell_pins.*`: S3 skips

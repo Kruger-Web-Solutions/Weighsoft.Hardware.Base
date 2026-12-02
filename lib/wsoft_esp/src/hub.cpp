@@ -9,6 +9,7 @@
 #include "loadcell.h"
 #include "hub_web.h"
 #include "packers.h"
+#include "packing.h"
 #include "switches.h"
 #include "weighings.h"
 #include "wifi_update.h"
@@ -16,6 +17,7 @@
 #include <wsoft_hub_commands.h>
 #include <wsoft_hub_screen.h>
 #include <wsoft_packers.h>
+#include <wsoft_packing.h>
 #include <wsoft_ui_model.h>
 #endif
 #ifndef WSOFT_ON_BASE
@@ -89,12 +91,16 @@ static volatile bool clock_from_hub = false;
 static volatile int last_status = 0;
 static volatile uint32_t last_heartbeat_ms = 0;
 // Set when the pairing changes (the board then restarts). The applied command id belongs to
-// the old pairing: it is removed, and the Hub task stops writing it.
+// the old pairing: it is removed, and the Hub task stops writing it. So do the old Hub's pack
+// sizes and packer (packing_forget), or the board could stay in auto pack mode for good.
 static volatile bool pairing_changed = false;
 
+// store is open on "hub". packing_forget() uses its own handle and lock (no other lock is held
+// here: the USB lines and the web task call this).
 static void forget_commands_applied(Preferences &store) {
   pairing_changed = true;  // first, so a Hub task write after the remove below removes it too
   store.remove("cmd");
+  packing_forget();
 }
 
 #endif
@@ -319,6 +325,8 @@ void hub_handle_serial(Stream &port) {
         } else {
           uint32_t locked_s = 0;
           WsoftPackerPinResult r = packers_sign_in_offline(code.c_str(), pin.c_str(), millis(), &locked_s);
+          // Signed in here again: a sign-out of theirs still waiting for the Hub is not sent (round 7).
+          if (r == WSOFT_PACKER_PIN_OK) hub_cancel_sign_out(code.c_str());
           port.printf("PACKER_IN ok=%d code=%s offline=1\n", r == WSOFT_PACKER_PIN_OK ? 1 : 0, code.c_str());
         }
       }
@@ -338,6 +346,10 @@ void hub_handle_serial(Stream &port) {
       prefs.begin("hub", false);
       prefs.clear();
       prefs.end();
+#ifdef WSOFT_ON_BASE
+      // No pairing now: the old Hub's pack sizes and packer go too (no Hub would ever replace them).
+      packing_forget();
+#endif
       port.println("HUB_OK cleared, restarting");
       port.flush();
       delay(200);
@@ -474,6 +486,9 @@ static void send_weighings() {
     meta.tare_value = tare_value;
     meta.hilo = &hilo;
     meta.packer_id = packer_code[0] ? packer_code : nullptr;
+    // Made safe when it was stamped (packers_save_hold, packing.cpp). A weighing saved before
+    // that, still waiting in flash, may hold a raw roster name: made safe here too, or it is lost.
+    wsoft_make_weighing_safe(packer_name);
     meta.packer_name = packer_name[0] ? packer_name : nullptr;
     meta.bag_batch_id = bag_batch_id[0] ? bag_batch_id : nullptr;
     char body[1024];
@@ -539,8 +554,12 @@ static void keep_result(uint64_t id, WsoftSwitchError error) {
 
 // Posts a signed body and keeps the answer only when the Hub signed it under its own prefix
 // with this request's key id and nonce (contract B2 / C1). False for anything else; what is
-// logged names the pull (what).
-static bool pull_signed(const char *path, const char *request, const char *prefix, const char *what, String *reply) {
+// logged names the pull (what). status_out (may be null): the HTTP status (<= 0: no answer), so
+// a caller can tell a Hub without the route (401, 403, 404) from a failed pull.
+// key_id_out (may be null): the pairing key id the answer was checked with, set only when it checked out.
+static bool pull_signed(const char *path, const char *request, const char *prefix, const char *what, String *reply,
+                        int *status_out = nullptr, char *key_id_out = nullptr, size_t key_id_size = 0) {
+  if (status_out != nullptr) *status_out = 0;
   HubConfigSnapshot cfg;
   snap_config(&cfg);
   String body = request;
@@ -567,6 +586,7 @@ static bool pull_signed(const char *path, const char *request, const char *prefi
   http.addHeader("X-ScaleModels-Signature", sign_with(cfg, timestamp, nonce, body));
   int status = http.POST(body);
   record_hub_answer(status);
+  if (status_out != nullptr) *status_out = status;
   *reply = status > 0 ? http.getString() : "";
   String answer_key = http.header("X-ScaleModels-Key-Id");
   String answer_time = http.header("X-ScaleModels-Timestamp");
@@ -587,6 +607,7 @@ static bool pull_signed(const char *path, const char *request, const char *prefi
     WSOFT_LOG.printf("HUB %s bad signature\n", what);
     return false;
   }
+  if (key_id_out != nullptr && key_id_size > 0) strlcpy(key_id_out, cfg.key_id, key_id_size);
   return true;
 }
 
@@ -661,18 +682,59 @@ static void pull_hilo() {
   hilo_take(list);
 }
 
+// ---------- Pack sizes per scale from the Hub (Hardware.Base, Hub ADR 0012, contract P1) ----------
+// About once a minute the board posts {} to POST /api/v1/ingest/packing. The Hub answers with this
+// scale's pack sizes, auto switch, steady time and packer, signed under scale-models-hub-packing-v1.
+// An answer that does not check out changes nothing; packing.cpp keeps the last good one in flash.
+// An older Hub without the route answers 403 MISSING_REQUEST_HEADER (its session catch-all wants a
+// header the board does not send); 401 and 404 are handled the same, for other Hub shapes. All
+// three: asked again in 10 min.
+static void pull_packing() {
+  char request[WSOFT_PACKING_REQUEST_MAX];
+  if (!packing_request(request, sizeof request)) {
+    packing_failed(0);
+    return;
+  }
+  String reply;
+  int status = 0;
+  char signed_for[WSOFT_HUB_ID_MAX] = "";  // the pairing key id this answer is for: stored with the sizes
+  if (!pull_signed("/api/v1/ingest/packing", request, WSOFT_HUB_PACKING_PREFIX, "packing", &reply, &status, signed_for,
+                   sizeof signed_for)) {
+    packing_failed(status);
+    return;
+  }
+  // Heap, for this pull only (see pull_hilo). No memory: treated like a failed pull.
+  std::unique_ptr<WsoftPackingConfig> cfg_p(new (std::nothrow) WsoftPackingConfig());
+  if (!cfg_p) {
+    packing_failed(0);
+    return;
+  }
+  if (!wsoft_packing_parse(reply.c_str(), reply.length(), cfg_p.get())) {
+    WSOFT_LOG.println("HUB packing bad body");
+    packing_failed(status);
+    return;
+  }
+  // The pairing changed while this pull was out: the answer is the old Hub's. Not kept, like the
+  // command id (save_commands_applied). packing_take() refuses it too once packing_forget() ran.
+  if (pairing_changed) return;
+  packing_take(*cfg_p, signed_for);
+}
+
 // ---------- Packers & bag ledger sync (Hardware.Base, Hub ADR 0011, Sprint 2) ----------
 static void pull_packers() {
-  static char request[WSOFT_PACKERS_REQUEST_MAX];
-  if (!packers_request(request, sizeof request)) {
+  // Heap, for this pull only (it names every packer signed in here, up to the roster: about 1.2 KB
+  // at most; a static one would sit in the yellow board's scarce static RAM for good).
+  std::unique_ptr<char[]> request_p(new (std::nothrow) char[WSOFT_PACKERS_REQUEST_MAX]);
+  if (!request_p || !packers_request(request_p.get(), WSOFT_PACKERS_REQUEST_MAX)) {
     packers_failed();
     return;
   }
   String reply;
-  if (!pull_signed("/api/v1/ingest/packers", request, WSOFT_HUB_PACKERS_PREFIX, "packers", &reply)) {
+  if (!pull_signed("/api/v1/ingest/packers", request_p.get(), WSOFT_HUB_PACKERS_PREFIX, "packers", &reply)) {
     packers_failed();
     return;
   }
+  request_p.reset();  // sent: hand the memory back before the roster is read
   // Heap, for this pull only (see pull_hilo).
   std::unique_ptr<WsoftPackerRoster> roster_p(new (std::nothrow) WsoftPackerRoster());
   if (!roster_p) {
@@ -685,7 +747,15 @@ static void pull_packers() {
     packers_failed();
     return;
   }
-  packers_take(roster);
+  // A packer signed out on this scale whom the Hub still has signed in here (the sign-out was lost
+  // in a restart before it was sent): asked again. Until the Hub agrees the board does not believe it.
+  char resend[WSOFT_PACKER_STRIP_MAX][WSOFT_PACKER_CODE_MAX + 1];
+  // The Hub's bags left leave out weighings it has not got yet: those bags come off again first.
+  size_t resend_count = packers_take(roster, resend, WSOFT_PACKER_STRIP_MAX, weighings_unsent_bags);
+  for (size_t i = 0; i < resend_count; i++) {
+    WSOFT_LOG.printf("PACKERS %s signed out here, the Hub still has them signed in here: asked again\n", resend[i]);
+    hub_packer_auth_start(resend[i], nullptr, "sign_out", true);
+  }
 }
 
 static void push_bag_events() {
@@ -754,12 +824,10 @@ uint32_t hub_packer_auth_start(const char *code, const char *pin, const char *ac
   memset(req, 0, sizeof req);
   if (!valid) return 0;
 
-  if (!configured || ota_busy || WiFi.status() != WL_CONNECTED || state != HUB_ONLINE ||
-      time(nullptr) < CLOCK_VALID_AFTER || hub_task_handle == nullptr) {
-    return 0;
-  }
-
-  if (fire_and_forget && strcmp(action, "sign_out") == 0) {
+  // A sign-out is queued even while the Hub cannot be reached (no Wi-Fi, Hub away, no clock, an
+  // upload): the Hub task sends it once it can, before the next packers pull (that pull waits for
+  // it), so the Hub never puts back a packer who signed out on this scale (Hub ADR 0012).
+  if (fire_and_forget && strcmp(action, "sign_out") == 0 && configured && hub_task_handle != nullptr) {
     bool queued = false;
     portENTER_CRITICAL(&auth_lock);
     size_t existing = sign_out_count;
@@ -783,6 +851,11 @@ uint32_t hub_packer_auth_start(const char *code, const char *pin, const char *ac
     portEXIT_CRITICAL(&auth_lock);
     if (queued) xTaskNotifyGive(hub_task_handle);
     return queued ? 1U : 0U;
+  }
+
+  if (!configured || ota_busy || WiFi.status() != WL_CONNECTED || state != HUB_ONLINE ||
+      time(nullptr) < CLOCK_VALID_AFTER || hub_task_handle == nullptr) {
+    return 0;
   }
 
   uint32_t job_id = 0;
@@ -840,6 +913,23 @@ void hub_packer_auth_cancel(uint32_t job_id) {
     memset(auth_job.pin, 0, sizeof auth_job.pin);
     memset(&auth_job.reply, 0, sizeof auth_job.reply);
   }
+  portEXIT_CRITICAL(&auth_lock);
+}
+
+void hub_cancel_sign_out(const char *code) {
+  if (code == nullptr || code[0] == 0) return;
+  // The queue holds a code once (a sign-out again moves it to the tail); every copy goes. One being
+  // sent right now still reaches the Hub (it cannot be called back); its answer then finds another
+  // sequence number at the front, so process_packer_auth() takes nothing else out with it.
+  portENTER_CRITICAL(&auth_lock);
+  size_t kept = 0;
+  for (size_t i = 0; i < sign_out_count; i++) {
+    if (strcasecmp(sign_out_queue[i].code, code) == 0) continue;
+    if (kept != i) sign_out_queue[kept] = sign_out_queue[i];
+    kept++;
+  }
+  for (size_t i = kept; i < sign_out_count; i++) sign_out_queue[i] = SignOutItem();
+  sign_out_count = kept;
   portEXIT_CRITICAL(&auth_lock);
 }
 
@@ -1224,6 +1314,7 @@ static void hub_task(void *) {
       next_command_pull = millis() + COMMANDS_MS;
     }
     if (state == HUB_ONLINE && !ota_busy && !pairing_changed && hilo_pull_due()) pull_hilo();
+    if (state == HUB_ONLINE && !ota_busy && !pairing_changed && packing_pull_due()) pull_packing();
     if (state == HUB_ONLINE && !ota_busy && !pairing_changed && !has_pending_sign_out() && packers_pull_due()) pull_packers();
     if (state == HUB_ONLINE && !ota_busy && !pairing_changed && packers_bag_events_due()) push_bag_events();
     // The screen for the Hub's Control room: at most every 3 s while it changes, else every 30 s.
@@ -1286,6 +1377,14 @@ bool hub_ota_busy() {
 void hub_begin() {
   config_mutex = xSemaphoreCreateMutex();
   load_config();
+#ifdef WSOFT_ON_BASE
+  // The remembered sign-ins and the pack sizes in flash are used only with the pairing they were
+  // written under (packers.cpp, packing.cpp); none here when the board is not paired. Sign-ins
+  // first: the packer set by packing_bind_pairing puts the remembered ones back on the strip.
+  // Before the Hub task starts, so no pull runs on old ones.
+  packers_bind_pairing(configured ? key_id.c_str() : "");
+  packing_bind_pairing(configured ? key_id.c_str() : "");
+#endif
   if (!configured) {
     state = HUB_SETUP;
 #ifndef WSOFT_ON_BASE

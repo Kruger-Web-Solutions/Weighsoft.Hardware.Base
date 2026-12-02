@@ -534,7 +534,10 @@ String WSoftStatusService::feedJson() {
   JsonObject root = doc.to<JsonObject>();
   JsonObjectSink sink(root);
   wsoft_feed_write(latest, sink);
-  // The product in use, so a Writer can follow it ("" = none).
+  // The product in use, so a Writer can follow it ("" = none). Always the Hi-Lo pick, also in
+  // auto pack mode (Hub ADR 0012): this board then judges each load against the pack size it
+  // picked for that load (packing.h), but a Writer keeps following the Hi-Lo pick, so its screen
+  // and relays show that product, not the pack size.
   WsoftHiloProduct product;
   root["product"] = hilo_current(&product) ? String(product.code) : String();
   // For a Writer's screen: what stops a save here, and the newest Save result (save_n counts

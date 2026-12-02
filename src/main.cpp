@@ -14,6 +14,7 @@
 #include <examples/wsoft/WSoftSwitchesService.h>
 #include <examples/wsoft/WSoftWifiUpdateService.h>
 #include <examples/wsoft/WSoftProductsService.h>
+#include <examples/wsoft/WSoftPackingService.h>
 #if FT_ENABLED(FT_WSOFT_RELAY)
 #include <examples/relay/RelayBoardService.h>
 #endif
@@ -164,6 +165,7 @@ WSoftStatusService* wsoftStatusService;
 WSoftSwitchesService* wsoftSwitchesService;
 WSoftWifiUpdateService* wsoftWifiUpdateService;
 WSoftProductsService* wsoftProductsService;
+WSoftPackingService* wsoftPackingService;
 #if FT_ENABLED(FT_WSOFT_RELAY)
 RelayBoardService* relayBoardService;
 #endif
@@ -435,6 +437,8 @@ void setup() {
   wsoftWifiUpdateService = new WSoftWifiUpdateService(server, esp8266React->getSecurityManager());
   // Products on the web page: Hub ones read-only, board ones added and edited here.
   wsoftProductsService = new WSoftProductsService(server, esp8266React->getSecurityManager());
+  // Pack sizes from the Hub on the web page (read-only; set on the Hub, on the scale's page).
+  wsoftPackingService = new WSoftPackingService(server, esp8266React->getSecurityManager());
 #if FT_ENABLED(FT_WSOFT_RELAY)
   // Hi-Lo relay outputs: all OFF here, then they follow the zone the screen task posts.
   relayBoardService = new RelayBoardService(server, esp8266React->getSecurityManager(), wsoftSettingsService);

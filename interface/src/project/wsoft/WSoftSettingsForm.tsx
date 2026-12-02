@@ -278,6 +278,9 @@ const WSoftSettingsForm: FC = () => {
           }
           label="Pack-Size Auto-Save: match net weight to configured pack targets?"
         />
+        <Typography variant="body2" color="text.secondary">
+          Auto pack sizes from the Hub win over this box while they are switched on.
+        </Typography>
         <TextField
           name="pack_set_targets_g"
           label={`Pack targets (g, up to ${packMax})`}

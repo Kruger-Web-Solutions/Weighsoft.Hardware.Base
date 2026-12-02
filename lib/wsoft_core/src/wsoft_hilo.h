@@ -56,6 +56,9 @@ struct WsoftHiloStamp {
   WsoftHiloState state = WSOFT_HILO_NONE;
   bool auto_saved = false;
   bool overridden = false;  // outside the limits, saved by the operator's second tap
+  // Saved in auto pack mode (Hub ADR 0012): the product is the pack size the board picked for
+  // this load, and tolerance.source says "hub-packing-v1" instead of "hub-hilo-v1".
+  bool packing = false;
 };
 
 // A product code the Hub accepts: [A-Za-z0-9_-]{1,32}.
@@ -68,6 +71,13 @@ bool wsoft_hilo_request(const char *current, char *out, size_t size);
 // most 50 products, each with exactly code, name, target_g, low_g, high_g (whole grams,
 // low <= target <= high). False for anything else; then nothing in it may be used.
 bool wsoft_hilo_parse(const char *body, size_t length, WsoftHiloList *out);
+
+// One product object of that answer, strictly: exactly code, name, target_g, low_g, high_g in any
+// order, none twice, whole grams 0..WSOFT_HILO_GRAMS_MAX, low <= target <= high; a long name is cut.
+// *p may be partly written when it returns false. The pack sizes answer (wsoft_packing.h) reads
+// its sizes with it, so a size and a Hi-Lo product follow the same rules.
+struct WsoftJsonReader;
+bool wsoft_hilo_read_product(WsoftJsonReader &r, WsoftHiloProduct *p);
 
 // The product with this code, or nullptr.
 const WsoftHiloProduct *wsoft_hilo_find(const WsoftHiloList &list, const char *code);
@@ -94,4 +104,5 @@ const char *wsoft_hilo_state_words(WsoftHiloState state);
 
 // The ,"hi_lo":{...} part of a weighing (contract C3). reading_kg is the weighing's net kg
 // text. False when the stamp is off, a value is out of range or out is too small.
+// tolerance.source is "hub-hilo-v1", or "hub-packing-v1" when stamp.packing (Hub ADR 0012).
 bool wsoft_hilo_json(const WsoftHiloStamp &stamp, const char *reading_kg, char *out, size_t size);

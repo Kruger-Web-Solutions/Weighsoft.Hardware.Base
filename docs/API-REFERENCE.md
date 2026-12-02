@@ -818,6 +818,196 @@ Update weight forwarder configuration.
 - Skips forwarding if WiFi disconnected
 - Errors are logged to `last_error` field and forwarding continues
 
+### W-Soft: pack sizes from the Hub (Hub ADR 0012)
+
+The other W-Soft board routes are listed on the board's Information tab and described in
+`docs/WSOFT-WAVESHARE43.md`, `docs/WSOFT-CYD28.md` and `docs/READER-WRITER-SETUP.md`; their JSON is
+mirrored in `interface/src/project/wsoft/types.ts`. This section covers the pack sizes a Hub sets for
+one scale: up to 8 Hub products with their own limits, an auto switch, a steady time and who packs
+there. The board picks the size whose limits hold each steady load, saves it by itself and counts it.
+Off on every scale until an admin switches it on at the Hub. One part works with the switch off: a packer
+set in "Who packs here" goes on the scale's saves (see Behavior). Every W-Soft board.
+
+#### GET /rest/wsoftPacking
+
+The pack sizes the Hub set for this scale, what the board does with them, and the packs it counted per
+size since it started. Read-only: the sizes are set on the Hub's page for the scale. The Live tab's
+Pack sizes card shows this.
+
+**Security**: IS_AUTHENTICATED
+
+**Response** (200 OK):
+
+```json
+{
+  "active": true,
+  "auto": true,
+  "steady_s": 3,
+  "sizes": [
+    { "code": "BAG1KG", "name": "1 kg bag", "target_g": 1000, "low_g": 980, "high_g": 1050, "count": 120 },
+    { "code": "BAG3KG", "name": "3 kg bag", "target_g": 3000, "low_g": 2970, "high_g": 3100, "count": 40 },
+    { "code": "BAG5KG", "name": "5 kg bag", "target_g": 5000, "low_g": 4950, "high_g": 5150, "count": 7 }
+  ],
+  "packer": { "code": "P001", "name": "Thandi" },
+  "current": "BAG1KG",
+  "last_ok_s": 12,
+  "hub_has_packing": true
+}
+```
+
+**Field Descriptions**:
+
+- `active`: auto pack mode now: `auto` is on and the board holds at least one size
+- `auto`: the Hub's switch ("Count pack sizes automatically")
+- `steady_s`: seconds (1 to 9) the weight must stand still before the board saves it by itself
+- `sizes`: at most 8, in the Hub's order, limits in whole grams (`1 <= low_g <= target_g <= high_g <= 99999999`);
+  no two ranges share a gram. `count` = packs this board saved in that size since it started, overrides
+  included (RAM only; the Hub's reports keep every pack)
+- `packer`: who packs here, set on the Hub; `null` = nobody. Used with `auto` off too (see Behavior)
+- `current`: code of the size the board picked for the weight now; `null` when none
+- `last_ok_s`: seconds since the last good fetch from the Hub; `null` when none since the board started
+- `hub_has_packing`: `false` after the Hub answered 401, 403 or 404. A Hub without pack sizes answers 403
+  (`MISSING_REQUEST_HEADER`). The board asks again after 10 minutes
+
+**Behavior**:
+
+- In auto pack mode each reading takes the first size whose `low_g`..`high_g` holds the net weight (limits
+  included, the same exact maths as a Hi-Lo check). With none, it takes the size with the nearest target
+  (a tie goes to the earlier size), which is then LOW or HIGH: the light shows orange or red and auto save
+  waits.
+- A load outside every size can still be saved by hand. A second Save tap within 5 s on the same weight (on
+  the board's screen, on its web page through `POST /rest/wsoftSave`, or on a Writer) saves it as an operator
+  override. It is stamped with the nearest size's code, `state` `LOW` or `HIGH` and
+  `tolerance.operator_override: true`. This board's `count` and the Hub's reports (daily and packers) count it
+  under that size, marked as an override.
+- On this board the light, the relays, the screen, the Control room and the save all use that one pick.
+- A Writer does not. It follows the feed's `product`, which stays the weigh board's Hi-Lo pick (or none). So in
+  auto pack mode a Writer shows the Hi-Lo product, not the pack size. Its notice band still shows the weigh
+  board's save messages (outside limits, no bags, no packer), and in auto pack mode those come from the pack
+  sizes. Do not use a Writer as the packer's light.
+- The light and the relays show the weight zone only, not a stopped save. A steady pack inside a size shows
+  green but is not counted while its save is stopped by: no packer or no bags left (bag tracking on), 32 packs
+  waiting to be sent (Wi-Fi or Hub down), no clock (a restart with no internet time and no Hub), or no 0 on
+  the scale since the last save. The signs are the board's own screen (its notice band, on a board that has
+  one), its web page (Live tab), the Hub's Control room while the board reaches the Hub, and the Hub's IDLE
+  warning after 10 minutes with no weighing, once the scale has saved one (OFFLINE when the board cannot reach
+  the Hub).
+- A steady weight inside a size saves by itself after `steady_s`, also with the Auto save switch off. All other
+  save rules stay. The scale must read 0 between bags. That does not make one bag count once: a counted bag
+  lifted off until the scale reads 0 and put back counts again. With bag tracking on, each count uses one of
+  the packer's issued bags, so a bag counted twice makes the scale stop one bag early (NO BAGS LEFT) while the
+  packer still holds an empty bag. The Hub's report does not flag it: check for a spare empty bag when a
+  packer runs out early.
+- While it is on it wins over the picked Hi-Lo product and over the board's own Pack-Size Auto-Save (Settings).
+  With it off, both work as before.
+- The packer works with the switch off too. A packer set in "Who packs here" is stamped on every save
+  (`packer_id` / `packer_name`). With bag tracking on, packers signed in on this scale come first (on the
+  screen, or over USB with `PACKER IN`, also when the board checked the PIN itself because the Hub was
+  away): while any is signed in here, the one selected on the strip gets the packs. With none selected (after
+  a restart, or when the strip drops a packer after 5 minutes without a save, tap or sign-in by that packer)
+  the save waits for "Tap packer name" as before. The Hub's packer stands in only while nobody is signed in
+  on this scale, so those saves no longer stop for "Tap packer name".
+- Signed in here stays true through a break and a restart: the board remembers every sign-in on this scale in
+  flash (NVS `packers`, key `local`: a short form, a few dozen bytes for a few packers, with the pairing key id
+  it was written under; at a start with another pairing, or none, the board forgets them, also when the wipe at
+  the pairing change failed). It ends when the packer signs out on this scale, or when a pull of this scale
+  shows them signed in on another scale (the Hub says so only while that session is still open) or no longer an
+  active packer. So a packer who walks off without signing out stays signed in here (saves here wait for a tap)
+  until they sign out here, or this scale pulls while they are signed in on another scale. It remembers every
+  packer in the packer list: nobody is forgotten to make room, also when the 8-slot strip is full (round 6). A
+  write of this list that fails (a full flash) is tried again at once, then 10 s later, the wait doubling up to
+  10 minutes (not faster, to spare the flash), until one works. A packer the Hub makes a floor manager leaves
+  the strip at the next pull (floor managers never pack). With a packer set in "Who packs here", the strip gets
+  the remembered packers back (not selected) at each pull and when the packer is set (at a start, only once
+  the board has checked the pairing they were written under: round 7). A screenless scale shows
+  its strip only in the copy of its screen on the Live page (a tap there is a tap on the scale); over USB,
+  `PACKER USE <code>` puts a remembered packer back and selects them (only while a packer is set in "Who packs
+  here"; with nobody set, `PACKER IN` again), and `PACKER OUT <code>` signs them out here (once nobody is
+  signed in here, the Hub's packer takes over).
+- Only a sign-out on this scale hands it to the Hub's packer. When a pull takes the last packer signed in here
+  away (signed in on another scale, or no longer an active packer) while a packer is set in "Who packs here",
+  saves wait for "Tap packer name" (on a screenless scale: in the Live page's copy of its screen, or `PACKER IN`
+  / `PACKER USE` over USB) until a packer signs in or is chosen here. That wait is kept in flash with the list (a restart keeps it) and stays when the Hub sets
+  another packer. The Hub never hears a sign-in the board checked offline, so an older session of that packer on
+  another scale would otherwise hand this scale's packs to the Hub's packer without anyone seeing it (round 6).
+  It logs `PACKERS the Hub took the last packer signed in here away: saves wait for a packer to sign in here`.
+- A sign-out on this scale (`PACKER OUT`, or SIGN OUT on the screen) counts at once, also while the Hub is away.
+  The board sends it to the Hub as soon as it can, before it fetches the packer list again. Until a pull shows
+  the Hub heard it, a Hub that still has that packer signed in here is not believed, and after a restart the
+  board asks the Hub again. So the Hub coming back never signs the packer in here again. The board keeps every
+  such sign-out (room for the whole packer list), however many packers sign out while the Hub is away. A
+  sign-in on this scale that the board checks itself (the Hub away: `PACKER IN`, or the PIN pad) drops that
+  packer's sign-out still waiting to be sent, so the Hub never signs out a packer who is signed in here again
+  (round 7). One already on its way cannot be called back: the Hub then shows them signed out, as for any
+  sign-in it never heard.
+- Bags left: a pull's packer list counts only the weighings the Hub has. When the board takes the list it takes
+  the bags of its saves not sent yet off again (stamped with that batch and counted: PASS, an override, or no
+  Hi-Lo), and a save queues its weighing before its bag comes off, so a pull never gives back a bag a save here
+  used (round 7). At worst the board counts a bag too few until the next pull after that weighing is sent (a
+  save landing while a pull is taken, or a Hub answer lost on the way), never one too many.
+- The Hub's packer is not on the strip or the PACKER tile (those show packers signed in on this scale only);
+  the packer list marks the packer whose bags count ACTIVE (a tap on "NO BAGS LEFT" opens the list at its first
+  page of 6: with more packers, page on to find it).
+
+#### Hub pull: POST /api/v1/ingest/packing (contract P1)
+
+How the board fetches its pack sizes. The board asks; the Hub never connects to the board.
+
+- **When**: once the Hub is online after a start, then 60 s after a good answer, 15 s after a failure, and
+  10 minutes after a 401, 403 or 404. A Hub without this route answers 403 `MISSING_REQUEST_HEADER` (its
+  login wall wants a header that boards never send), so that is how the board learns the Hub has no pack
+  sizes; it logs `HUB packing not on this Hub (status=403), retry in 10 min` once per back-off.
+- **Request**: signed like every board request (prefix `scale-models-hub-v1`, headers `X-ScaleModels-Key-Id`,
+  `X-ScaleModels-Timestamp`, `X-ScaleModels-Nonce`, `X-ScaleModels-Signature`), `Content-Type: application/json`,
+  body exactly `{}`. The Hub refuses any other body (400 `INVALID_PACKING_REQUEST`).
+- **Answer** (200): signed under `scale-models-hub-packing-v1` with the Hub's timestamp and the request's key id
+  and nonce, `Content-Type: application/json`, keys in this order (one line on the wire):
+
+```json
+{"auto":true,"steady_s":3,
+ "sizes":[{"code":"BAG1KG","name":"1 kg bag","target_g":1000,"low_g":980,"high_g":1050}],
+ "packer":{"code":"P001","name":"Thandi"}}
+```
+
+  With nothing set for the scale: `{"auto":false,"steady_s":3,"sizes":[],"packer":null}`. The Hub re-checks the
+  sizes at every pull: a size whose product or limits were deleted, or whose range now overlaps an earlier
+  size, is left out; `packer` is `null` when nobody is set or the packer can no longer be sent (inactive, a floor
+  manager, deleted).
+- **Checks on the board**: the signature first, then a strict parse: exactly these four keys; `auto` true or false;
+  `steady_s` a whole number 1 to 9; at most 8 sizes, each with the Hi-Lo product rules plus `1 <= low_g` and
+  `high_g <= 99999999`; no code twice; no two ranges that share a gram; `packer` `null` or exactly `code`
+  (`[A-Za-z0-9_.-]{1,32}`) and `name` (a long name is cut, never refused; a double quote, backslash or control
+  character in it is stamped as a single quote, a slash or a space). Anything else and the whole answer is
+  refused; the board keeps what it had.
+- **Kept**: in NVS namespace `packing`, one key `cfg` that holds the version, the sizes and the pairing key id
+  the answer was signed for, written when it changed, so the sizes keep working while the Hub is away. A write
+  that failed is tried again 1, 2, 4 ... pulls later (at most about an hour apart: on a full flash each try
+  erases a flash sector). A version, sizes and key id from two writes are never mixed. NVS writes the new value
+  before the old one goes, so a write cut short (power) keeps the last copy; one that fails on a full flash
+  usually does too, but ESP-IDF's clean-up after it can take the old copy with it, and the board then starts
+  with no pack sizes (never wrong ones) until its Hub answers a pull. A pairing change
+  wipes it, the Hub's packer, the counts and the packers this board remembers as signed in or out here too:
+  Connect or Disconnect on the board's Hub page, `HUB SAVE` with a pairing code over USB, or `HUB CLEAR` over
+  USB. The board restarts with nothing set until its Hub answers a pull. At every start the board also checks
+  the stored key id against its pairing: sizes from another pairing (or none), or a copy that is not whole or
+  not this build's, are cleared, so they never come back, even if a wipe failed or a `HUB PAIR` was not
+  followed by `HUB SAVE`. An emptied namespace counts as nothing stored.
+- **On the weighing**: no new keys. The size rides in the existing `hi_lo` block (`product_code` = the size's code,
+  with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
+  The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, the packer selected on
+  this scale wins (and with packers signed in here but none selected, or after a pull took the last one away,
+  the save waits for a tap, or `PACKER IN` / `PACKER USE` over USB); otherwise the Hub's packer is used, also
+  with `auto` off. With bag tracking on, the
+  packer, their name and their open batch are taken in the same step as the bag check, and so is bag tracking
+  on or off: a pull that changes the packer list or that switch just before the weighing is stored never
+  changes or drops the stamp (round 7). The weighing is always stored. The board counts the bag off the stamped
+  batch only: if a pull swapped in another batch for that packer meanwhile, this board counts it off neither
+  (the new batch keeps its bags), and the Hub counts it on the stamped batch when the weighing arrives.
+- **Golden vector**: `test/test_wsoft_packing/hub-packing-v1-fixtures.json`, byte-identical with the Hub's
+  `server/test/fixtures/hub-packing-v1-fixtures.json`. Never regenerate it.
+- **Old and new**: an old board never sends this request, and its other exchanges with the Hub did not change. A
+  new board on an old Hub gets 403 (`MISSING_REQUEST_HEADER`) and asks again after 10 minutes.
+
 ## WebSocket Endpoints
 
 **Base Path**: `/ws/`

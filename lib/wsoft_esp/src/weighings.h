@@ -26,10 +26,14 @@ void weighings_set_source(const char *name);
 // the tare in the reading's decimals and unit (0 = none). hold = why the RS485 setup holds
 // this reading back (WsoftWeighingSaver::update). product = the Hi-Lo product in use, or
 // nullptr: a saved weighing keeps its Hi-Lo result (judged on the net weight) for the Hub.
+// packing = product is the pack size auto pack mode picked for this reading (Hub ADR 0012,
+// packing.h): the load saves by itself even with the Auto save switch off, after steady_ms of
+// stillness (the Hub's steady time), and its stamp says tolerance.source "hub-packing-v1".
+// Every other save rule stays. packing false (the default): exactly as before.
 // Returns the result of this pass (WSOFT_SAVE_NONE most of the time).
 WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t value, int decimals, int unit,
                                  bool for_trade, int32_t tare_value, WsoftSaveResult hold,
-                                 const WsoftHiloProduct *product);
+                                 const WsoftHiloProduct *product, bool packing = false, uint32_t steady_ms = 0);
 
 // Any task: a person tapped Save. Waits up to timeout_ms for the screen task's answer.
 // On WSOFT_SAVE_SAVED, *saved holds the weighing.
@@ -66,7 +70,8 @@ void weighings_info(WeighingsInfo *out);
 // nullptr). False when none wait.
 // alarm_override (may be nullptr): saved through a junction box alarm with the test switch on.
 // packer_code / packer_name / bag_batch_id (may be nullptr): populated when packer-bag tracking
-// was active at the time of save.
+// was active at the time of save, or (code and name only) when the Hub set a packer for this
+// scale (Hub ADR 0012).
 bool weighings_oldest(TradeWeight *w, bool *for_trade, int32_t *tare_value, WsoftHiloStamp *hilo,
                       bool *alarm_override = nullptr, char *packer_code = nullptr, size_t packer_code_size = 0,
                       char *packer_name = nullptr, size_t packer_name_size = 0, char *bag_batch_id = nullptr,
@@ -84,3 +89,7 @@ void weighings_set_pack_set(const WsoftPackSet &cfg);
 void weighings_pack_set(WsoftPackSet *out);
 // Hub task: the Hub accepted (or permanently refused) everything up to seq.
 void weighings_delivered(uint32_t seq);
+// How many weighings saved here and not sent yet took a bag of this batch: stamped with it and
+// counted against it (wsoft_packer_counts_save). 0 for an empty batch id. For packers_take: the
+// Hub's bags left do not count them yet. Takes the weighings lock only (any task).
+size_t weighings_unsent_bags(const char *batch_id);

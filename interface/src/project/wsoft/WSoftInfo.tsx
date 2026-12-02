@@ -16,7 +16,8 @@ const WSoftInfo: FC = () => (
           primary="Live"
           secondary={
             'Weight, stable flag and audit counter, plus the Approval and Auto save switches. ' +
-            'An admin switches them here; Approval asks for a reason and logs the admin name.'
+            'An admin switches them here; Approval asks for a reason and logs the admin name. ' +
+            'The Pack sizes card shows the pack sizes the Hub set for this scale and the packs counted per size.'
           }
         />
       </ListItem>
@@ -49,7 +50,7 @@ const WSoftInfo: FC = () => (
       Endpoints: GET /rest/wsoftStatus · WebSocket /ws/wsoftStatus · MQTT &lt;base path&gt;/status ·
       GET/POST /rest/wsoftSettings (admin) · GET/POST /rest/wsoftHub (admin) · GET /rest/wsoftSwitches ·
       POST /rest/wsoftSwitches (admin) · POST /rest/wsoftPin (admin) ·
-      GET/POST /rest/wsoftProducts (POST admin) · GET /rest/wsoftScaleSetup ·
+      GET/POST /rest/wsoftProducts (POST admin) · GET /rest/wsoftPacking · GET /rest/wsoftScaleSetup ·
       POST /rest/wsoftScaleSetup (admin) · POST /rest/djb (admin)
     </Alert>
   </SectionContent>

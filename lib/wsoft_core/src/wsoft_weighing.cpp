@@ -45,6 +45,16 @@ static bool safe_text(const char *s) {
   return true;
 }
 
+// Swaps exactly what safe_text refuses.
+void wsoft_make_weighing_safe(char *text) {
+  if (text == nullptr) return;
+  for (; *text; text++) {
+    if (*text == '"') *text = '\'';
+    else if (*text == '\\') *text = '/';
+    else if ((unsigned char)*text < 0x20) *text = ' ';
+  }
+}
+
 bool wsoft_weighing_json(const TradeWeight &w, const WsoftWeighingMeta &meta, char *out, size_t size) {
   if (!w.valid || w.value <= 0 || w.at < TRADE_CLOCK_VALID_AFTER) return false;
   if (!safe_text(meta.device_tag) || !safe_text(meta.source) || !safe_text(meta.station_model)) return false;
@@ -182,14 +192,15 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   else if (moving_ && r.now_ms - moving_since_ >= WSOFT_MOVING_NOTICE_MS) waiting_ = WSOFT_SAVE_NOT_STABLE;
   else waiting_ = WSOFT_SAVE_NONE;
 
-  // Auto save waits for WSOFT_AUTO_SAVE_MS of stillness; the screen counts the seconds down.
+  // Auto save waits for auto_save_ms_ of stillness (WSOFT_AUTO_SAVE_MS unless set); the screen
+  // counts the seconds down.
   uint32_t still_ms = r.now_ms - unchanged_since_;
   bool auto_ready = auto_save && new_load && loaded && !outside && !queue_full && hold == WSOFT_SAVE_NONE &&
                     (blocked == WSOFT_SAVE_NONE || blocked == WSOFT_SAVE_NOT_STABLE);
-  if (auto_ready && still_ms < WSOFT_AUTO_SAVE_MS) countdown_ = (int)((WSOFT_AUTO_SAVE_MS - still_ms + 999) / 1000);
+  if (auto_ready && still_ms < auto_save_ms_) countdown_ = (int)((auto_save_ms_ - still_ms + 999) / 1000);
 
   if (!save_requested && !(auto_save && new_load)) return WSOFT_SAVE_NONE;
-  if (!save_requested && still_ms < WSOFT_AUTO_SAVE_MS) return WSOFT_SAVE_NONE;
+  if (!save_requested && still_ms < auto_save_ms_) return WSOFT_SAVE_NONE;
   // A tap on a load that never left the scale gets that reason, even while it moves.
   if (blocked == WSOFT_SAVE_NOT_STABLE && save_requested && loaded && !new_load) blocked = WSOFT_SAVE_NONE;
   if (blocked != WSOFT_SAVE_NONE) return save_requested ? blocked : WSOFT_SAVE_NONE;
@@ -226,6 +237,14 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   if (issued) *issued = w;
   return WSOFT_SAVE_SAVED;
 }
+
+void WsoftWeighingSaver::set_auto_save_ms(uint32_t ms) {
+  if (ms < WSOFT_AUTO_SAVE_MIN_MS) ms = WSOFT_AUTO_SAVE_MIN_MS;
+  if (ms > WSOFT_AUTO_SAVE_MAX_MS) ms = WSOFT_AUTO_SAVE_MAX_MS;
+  auto_save_ms_ = ms;
+}
+
+uint32_t wsoft_auto_save_wait_ms(bool pack, uint32_t steady_ms) { return pack ? steady_ms : WSOFT_AUTO_SAVE_MS; }
 
 const char *wsoft_save_result_text(WsoftSaveResult result) {
   switch (result) {

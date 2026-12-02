@@ -416,3 +416,41 @@ export type WSoftProductAction =
   | { action: 'put'; old_code: string; product: WSoftProductInput }
   | { action: 'delete'; code: string }
   | { action: 'use'; code: string };
+
+/** One pack size on GET /rest/wsoftPacking: a Hub product with its own limits, in whole grams. */
+export interface WSoftPackingSize {
+  code: string;
+  name: string;
+  target_g: number;
+  low_g: number;
+  high_g: number;
+  /** Packs this scale saved in this size since it started. */
+  count: number;
+}
+
+/** The packer the Hub set for this scale ("Who packs here"). */
+export interface WSoftPackingPacker {
+  code: string;
+  name: string;
+}
+
+// GET /rest/wsoftPacking (logged-in users): the pack sizes the Hub set for this scale (Hub ADR 0012).
+// Read-only on the board: the Hub's scale page sets them, the board pulls them with a signed request.
+export interface WSoftPacking {
+  /** Auto pack mode now: the Hub's switch is on and the scale holds at least one size. */
+  active: boolean;
+  /** The Hub's switch "Count pack sizes automatically". */
+  auto: boolean;
+  /** Seconds the weight must stand still before it saves (1 to 9). */
+  steady_s: number;
+  /** At most 8, in the Hub's order. No two ranges share a gram. */
+  sizes: WSoftPackingSize[];
+  /** null = nobody set on the Hub. */
+  packer: WSoftPackingPacker | null;
+  /** Code of the size the scale picked for the weight now; null when none. */
+  current: string | null;
+  /** Seconds since the last good fetch from the Hub; null when none since the board started. */
+  last_ok_s: number | null;
+  /** false after the Hub answered 401, 403 or 404 (a Hub without pack sizes). The board asks again after 10 minutes. */
+  hub_has_packing: boolean;
+}

@@ -12,6 +12,7 @@
 #include "hub.h"
 #include "loadcell.h"
 #include "packers.h"
+#include "packing.h"
 #include "pin.h"
 #include "relay.h"
 #include "scale.h"
@@ -867,7 +868,11 @@ static void gather(Facts *f) {
 
   // The zone the relays are driven with, so the weight panel and the relays always agree.
   in.zone = relay_zone();
-  if (hilo_current(&f->product)) in.product = &f->product;
+  // The product the weight is judged with, the same one as the relays: the pack size auto pack
+  // mode picked for this load (Hub ADR 0012), else the Hi-Lo pick. (The Writer feed still sends
+  // the Hi-Lo pick, WSoftStatusService.)
+  bool packing = packing_current(&f->product);
+  if (packing || hilo_current(&f->product)) in.product = &f->product;
   HiloInfo hilo;
   hilo_info(&hilo);
   in.product_count = hilo.count;
@@ -875,7 +880,9 @@ static void gather(Facts *f) {
   WeighingsInfo weigh;
   weighings_info(&weigh);
   in.writer = view.writer;
-  in.auto_save = weigh.auto_save;
+  // Auto pack mode saves by itself, even with the Auto save switch off: the live page counts it
+  // down like Auto save. The menu's AUTO SAVE tile keeps showing the switch itself.
+  in.auto_save = weigh.auto_save || (packing && in.page == WSOFT_UI_PAGE_LIVE);
   in.pending = weigh.pending;
   if (weigh.last_result != WSOFT_SAVE_NONE && millis() - weigh.last_result_ms < RESULT_MS) in.recent = weigh.last_result;
   in.saved_seq = weigh.last.seq;
@@ -1049,6 +1056,8 @@ static void finish_packer_offline(const char *code, const char *pin) {
   uint32_t locked_s = 0;
   WsoftPackerPinResult r = packers_sign_in_offline(code, pin, millis(), &locked_s);
   if (r == WSOFT_PACKER_PIN_OK) {
+    // Signed in here again: a sign-out of theirs still waiting for the Hub is not sent (round 7).
+    hub_cancel_sign_out(code);
     open_page(WSOFT_UI_PAGE_LIVE);
   } else if (r == WSOFT_PACKER_PIN_LOCKED) {
     snprintf(line, sizeof line, "WAIT %luS", (unsigned long)locked_s);
@@ -1228,6 +1237,13 @@ static void zero() {
 // PRODUCT on the menu: the next Hi-Lo product (none, first, ..., last, none). The operator's
 // pick wins until the Hub sets a new default (Hub ADR 0008, last change wins).
 static void next_product() {
+  // Auto pack mode picks the pack size for each load (Hub ADR 0012). A tap would only change the
+  // Hi-Lo pick hidden behind it, so it says why and changes nothing.
+  WsoftHiloProduct size;
+  if (packing_current(&size)) {
+    say("AUTO PACK SIZES ON");
+    return;
+  }
   HiloInfo before;
   hilo_info(&before);
   if (before.count == 0) {
