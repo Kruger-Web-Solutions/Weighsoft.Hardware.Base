@@ -195,7 +195,21 @@ Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), 
   of 15 mutants of the new rules caught). Glue harnesses: 111 + 79 checks, plus 12 + 24 restart and Hub-away
   checks on the real `packers.cpp` (the first 12 red on `d97a33d`) and 50 flash checks on the real
   `packing.cpp` with a fake NVS (the failed-write case red first).
+- Round 5 (2 Dec, CodeRabbit on `0559ae6`, 7 findings, each reproduced red first): a packer the Hub makes a
+  floor manager leaves the strip at the next pull; a sign-in the strip takes is always remembered (with 8
+  remembered, the oldest one not on the strip makes room); the sign-outs the Hub has not heard have room for
+  the whole roster (none dropped); a failed write of `local` is tried again (at once, then 10 s doubling to
+  10 minutes, so a full flash is not worn) and its result is checked; `local` carries the pairing key id
+  (`packers_bind_pairing` at boot, before `packing_bind_pairing`: a copy from another pairing is dropped, also
+  after a failed wipe, and nothing goes back on the strip before that check); the packer, name and batch are
+  taken under the save guard's lock (`PackersSaveMeta`), and the bag comes off the stamped batch only
+  (`wsoft_packer_record_save` batch check). Host tests 396 -> 400 (26 suites, plain and ASan + UBSan; the 4
+  new core tests and the changed bounds test fail with `0559ae6`'s rules). Glue: 24 + 9 restart and pairing
+  checks on the real `packers.cpp` (D, E, F and G red on `0559ae6`), 10 backoff checks (red on a fixed 10 s
+  retry, which also never fired once `millis()` passed 2^31), and the older harnesses (111 + 79, 11 + 15
+  checks) pass.
 - Not done: no flash or bench run on a real headless board (needs Rhyno's go). NVS room: the packer roster
-  (~9.9 KB), the bag outbox and the new `local` (530 B) and pack sizes (732 B) values share the NVS
+  (~9.9 KB on the S3, ~5 KB on the CYD), the bag outbox and the `local` (1386 B on the S3, 858 B on the CYD:
+  it now has room for every packer's sign-out) and pack sizes (732 B) values share the NVS
   partition (20 KB on the S3 and CYD tables); check `NVS used=... free=...` in the boot log on the bench. Owner question 7 (should the
   light show a held save?) is open. Known limit: the 1 kg trap.

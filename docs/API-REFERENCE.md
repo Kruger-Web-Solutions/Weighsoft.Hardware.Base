@@ -908,17 +908,23 @@ Pack sizes card shows this.
   the save waits for "Tap packer name" as before. The Hub's packer stands in only while nobody is signed in
   on this scale, so those saves no longer stop for "Tap packer name".
 - Signed in here stays true through a break and a restart: the board remembers every sign-in on this scale in
-  flash (NVS `packers`, key `local`). It ends when the packer signs out on this scale, or when a packers pull
-  shows them signed in on another scale (or no longer an active packer). So a packer who walks off without
-  signing out stays signed in here (saves here wait for a tap) until they sign in on another scale while that
-  scale can reach the Hub. With a packer set in "Who packs here",
+  flash (NVS `packers`, key `local`, with the pairing key id it was written under: at a start with another
+  pairing, or none, the board forgets them, also when the wipe at the pairing change failed). It ends when the
+  packer signs out on this scale, or when a packers pull shows them signed in on another scale (or no longer an
+  active packer). So a packer who walks off without signing out stays signed in here (saves here wait for a tap)
+  until they sign in on another scale while that scale can reach the Hub. It remembers 8, as many as the strip
+  holds; a sign-in the strip takes is always remembered (with 8 remembered, the oldest one not on the strip is
+  forgotten to make room). A write of this list that fails (a full flash) is tried again at once, then 10 s later,
+  the wait doubling up to 10 minutes (not faster, to spare the flash), until one works. A packer the Hub makes a
+  floor manager leaves the strip at the next pull (floor managers never pack). With a packer set in "Who packs here",
   the strip gets the remembered packers back (not selected) at each pull. A screenless scale has no strip to
   tap: `PACKER USE <code>` puts a remembered packer back and selects them, and `PACKER OUT <code>` hands the
   packs back to the Hub's packer.
 - A sign-out on this scale (`PACKER OUT`, or SIGN OUT on the screen) counts at once, also while the Hub is away.
   The board sends it to the Hub as soon as it can, before it fetches the packer list again. Until a pull shows
   the Hub heard it, a Hub that still has that packer signed in here is not believed, and after a restart the
-  board asks the Hub again. So the Hub coming back never signs the packer in here again.
+  board asks the Hub again. So the Hub coming back never signs the packer in here again. The board keeps every
+  such sign-out (room for the whole packer list), however many packers sign out while the Hub is away.
 - The Hub's packer is not on the strip or the PACKER tile (those show packers signed in on this scale only);
   the packer list marks the packer whose bags count ACTIVE (a tap on "NO BAGS LEFT" opens the list at its first
   page of 6: with more packers, page on to find it).
@@ -967,7 +973,10 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
   with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
   The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, the packer selected on
   this scale wins (and with packers signed in here but none selected, the save waits for a tap, or
-  `PACKER USE` over USB); otherwise the Hub's packer is used, also with `auto` off.
+  `PACKER USE` over USB); otherwise the Hub's packer is used, also with `auto` off. With bag tracking on, the
+  packer, their name and their open batch are taken in the same step as the bag check, so a pull that changes
+  the packer list just before the weighing is stored never changes or drops the stamp, and the bag comes off
+  the batch stamped on the weighing only (a batch the Hub swapped in meanwhile is not counted).
 - **Golden vector**: `test/test_wsoft_packing/hub-packing-v1-fixtures.json`, byte-identical with the Hub's
   `server/test/fixtures/hub-packing-v1-fixtures.json`. Never regenerate it.
 - **Old and new**: an old board never sends this request, and its other exchanges with the Hub did not change. A

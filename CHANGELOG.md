@@ -31,7 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   away, so a break or a restart never hands those packs to the Hub's packer; a screenless scale puts
   a remembered packer back with `PACKER USE <code>`. A sign-out on this scale is now sent to the Hub
   even when it happened while the Hub was away (before, it was lost: a Hub ADR 0011 gap), and until
-  the Hub has heard it, the Hub's "signed in here" for that packer is not believed. A Hub without
+  the Hub has heard it, the Hub's "signed in here" for that packer is not believed. The remembered
+  sign-ins carry the pairing they were written under (a start with another pairing forgets them),
+  a sign-in the strip takes is always remembered (with 8, the oldest one off the strip makes room),
+  every sign-out the Hub has not heard is kept, and a failed write of them is tried again (at once,
+  then 10 s, doubling up to 10 minutes). With bag tracking on, the packer, name and batch are taken
+  with the bag check, and the bag comes off the stamped batch only; a packer the Hub makes a floor
+  manager leaves the strip. A Hub without
   pack sizes answers 403 and is asked again after 10 minutes. Pack sizes are kept as one flash value
   with the pairing key id they were signed for: a pairing change clears them, a start with another
   pairing (or none) never uses them, and a failed or cut write keeps the last whole copy. A cut
