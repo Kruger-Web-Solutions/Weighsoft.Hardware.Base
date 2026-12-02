@@ -7,6 +7,7 @@
 
 #include <LittleFS.h>
 #include <Preferences.h>
+#include <new>
 #include <time.h>
 
 static Preferences prefs;
@@ -41,6 +42,30 @@ static WsoftSaveResult remote_waiting = WSOFT_SAVE_NO_SIGNAL;  // under lock
 // Screen task only.
 static WsoftWeighingSaver saver;
 static uint32_t applied_delivered_seq = 0;
+
+// What a weighing carries besides its weight: the Hi-Lo stamp, the tare, the trade flag, the alarm
+// override and the packer, taken from the reading that saves it.
+struct SaveContext {
+  WsoftHiloStamp hilo;  // on = false when no product
+  int32_t tare_value = 0;
+  bool for_trade = false;
+  bool alarm_override = false;
+  bool tracked = false;  // bag tracking was on at the save guard: the bag comes off this batch
+  char packer_code[WSOFT_PACKER_CODE_MAX + 1] = "";
+  char packer_name[WSOFT_PACKER_NAME_MAX + 1] = "";
+  char bag_batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
+};
+
+// Auto pack mode saves a bag as it comes off (Hub ADR 0013), with what it carried on the reading on
+// which it counted: the scale at 0 picks the nearest size (LOW), and the packer, the roster or the
+// tare may change in between. Screen task only. On the heap (static DRAM is full on the yellow
+// board), made once by weighings_begin(), never freed; without it, auto pack mode saves at the
+// steady moment as before.
+struct LiftSnapshot {
+  uint32_t gen = 0;  // the saver's pending_gen() it belongs to
+  SaveContext ctx;
+};
+static LiftSnapshot *lift_p = nullptr;
 
 // Saved before the tare was added. Still read, so queued weighings survive the update.
 struct StoredWeighingV1 {
@@ -230,6 +255,8 @@ void weighings_begin(bool rs232) {
     WSOFT_LOG.printf("WEIGH auto_save carried over from the old settings: %s\n", automatic ? "on" : "off");
   }
   saver = WsoftWeighingSaver(next_seq);
+  if (lift_p == nullptr) lift_p = new (std::nothrow) LiftSnapshot();
+  if (lift_p == nullptr) WSOFT_LOG.println("WEIGH no memory for lift-off saves: auto pack mode saves at the steady time");
   portENTER_CRITICAL(&lock);
   queue.restore(head, count, slots);
   auto_save = automatic;
@@ -309,6 +336,43 @@ static void store_saved(const TradeWeight &w, bool for_trade, int32_t tare_value
   prefs.end();
 }
 
+// The stamp of a weighing saved with this product (the pick's size in auto pack mode); on = false
+// when there is none.
+static WsoftHiloStamp stamp_for(const WsoftHiloProduct *product, WsoftHiloState state, bool overridden,
+                                bool auto_saved, bool packing) {
+  WsoftHiloStamp hilo;
+  if (product == nullptr) return hilo;
+  hilo.state = state;
+  hilo.on = hilo.state != WSOFT_HILO_NONE;
+  hilo.overridden = overridden;
+  strlcpy(hilo.code, product->code, sizeof hilo.code);
+  hilo.target_g = product->target_g;
+  hilo.low_g = product->low_g;
+  hilo.high_g = product->high_g;
+  hilo.auto_saved = auto_saved;
+  hilo.packing = packing;  // tolerance.source "hub-packing-v1" instead of "hub-hilo-v1"
+  return hilo;
+}
+
+// The packer a weighing saved from this reading carries.
+static void packer_for(const PackersSaveMeta &judged, SaveContext *c) {
+  c->tracked = judged.tracked;
+  if (judged.tracked) {
+    // Bag tracking was on at the guard: the packer it judged (the strip's active packer, else
+    // the one the Hub set for this scale, packers.cpp) and their batch, as they stood then, even if
+    // a pull switched bag tracking off since. The bag comes off that batch, and no other.
+    strlcpy(c->packer_code, judged.code, sizeof c->packer_code);
+    strlcpy(c->packer_name, judged.name, sizeof c->packer_name);
+    strlcpy(c->bag_batch_id, judged.batch_id, sizeof c->bag_batch_id);
+  } else {
+    // No bag tracking at the guard (also when a pull switched it on since: no bag was checked for
+    // this save): the packer the Hub set for this scale (Hub ADR 0012), code and name, no batch.
+    // Nobody set: no packer, as before.
+    packing_assigned_packer(c->packer_code, sizeof c->packer_code, c->packer_name, sizeof c->packer_name);
+    c->bag_batch_id[0] = 0;
+  }
+}
+
 WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t value, int decimals, int unit,
                                  bool for_trade, int32_t tare_value, WsoftSaveResult hold,
                                  const WsoftHiloProduct *product, bool packing, uint32_t steady_ms) {
@@ -360,42 +424,52 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
   // Auto pack mode: the weight must stand still for the Hub's steady time. Otherwise the board's
   // own wait (WSOFT_AUTO_SAVE_MS), exactly as before.
   saver.set_auto_save_ms(wsoft_auto_save_wait_ms(pack, steady_ms));
-  WsoftSaveResult result = saver.update(r, automatic, tapped, full, &saved, hold, state);
-  WsoftHiloStamp hilo;
-  if (result == WSOFT_SAVE_SAVED && product != nullptr) {
-    hilo.state = state;
-    hilo.on = hilo.state != WSOFT_HILO_NONE;
-    hilo.overridden = saver.last_overridden();
-    strlcpy(hilo.code, product->code, sizeof hilo.code);
-    hilo.target_g = product->target_g;
-    hilo.low_g = product->low_g;
-    hilo.high_g = product->high_g;
-    hilo.auto_saved = !tapped;
-    hilo.packing = pack;  // tolerance.source "hub-packing-v1" instead of "hub-hilo-v1"
+  // Auto pack mode saves a bag as it comes off (Hub ADR 0013; needs the snapshot). A load nearer to
+  // empty than to the size the pick chose (an empty bag, a scoop, a hand) is not a bag.
+  saver.set_lift_off(pack && lift_p != nullptr);
+  bool bag = !(pack && state != WSOFT_HILO_PASS &&
+               wsoft_packing_nearer_empty(*product, value - tare_value, decimals, unit));
+  bool had_pending = saver.has_pending();
+  WsoftSaveResult result = saver.update(r, automatic, tapped, full, &saved, hold, state, bag);
+  // A bag that just counted: keep what its save needs from this reading (see LiftSnapshot).
+  if (lift_p != nullptr && saver.has_pending() && saver.pending_gen() != lift_p->gen) {
+    lift_p->gen = saver.pending_gen();
+    SaveContext &c = lift_p->ctx;
+    c.hilo = stamp_for(product, state, false, true, pack);
+    c.tare_value = tare_value;
+    c.for_trade = for_trade;
+    c.alarm_override = gate.overridden;
+    packer_for(judged, &c);
   }
+  // Saved as it came off: everything but the weight comes from the snapshot, never from this
+  // reading of 0.
+  bool lifted = result == WSOFT_SAVE_SAVED && saver.last_lift_off() && lift_p != nullptr;
+  if (lifted && lift_p->gen != saver.pending_gen()) {  // never: the lift saves before a newer bag counts
+    WSOFT_LOG.printf("WEIGH lift-off seq=%lu: snapshot %lu is not the pending load %lu\n", (unsigned long)saved.seq,
+                     (unsigned long)lift_p->gen, (unsigned long)saver.pending_gen());
+  }
+  if (result == WSOFT_SAVE_FULL && had_pending && !saver.has_pending()) {
+    WSOFT_LOG.println("WEIGH lift-off save lost: memory full");
+  }
+  SaveContext now;
+  const SaveContext &ctx = lifted ? lift_p->ctx : now;
+  if (result == WSOFT_SAVE_SAVED && !lifted) {
+    now.hilo = stamp_for(product, state, saver.last_overridden(), !tapped, pack);
+    now.tare_value = tare_value;
+    now.for_trade = for_trade;
+    now.alarm_override = gate.overridden;
+    packer_for(judged, &now);
+  }
+  const WsoftHiloStamp &hilo = ctx.hilo;
   if (result == WSOFT_SAVE_SAVED) {
-    char packer_code[WSOFT_PACKER_CODE_MAX + 1] = "";
-    char packer_name[WSOFT_PACKER_NAME_MAX + 1] = "";
-    char bag_batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
-    if (judged.tracked) {
-      // Bag tracking was on at the guard: the packer it judged above (the strip's active packer, else
-      // the one the Hub set for this scale, packers.cpp) and their batch, as they stood then, even if
-      // a pull switched bag tracking off since. The bag comes off that batch, and no other.
-      strlcpy(packer_code, judged.code, sizeof packer_code);
-      strlcpy(packer_name, judged.name, sizeof packer_name);
-      strlcpy(bag_batch_id, judged.batch_id, sizeof bag_batch_id);
-    } else {
-      // No bag tracking at the guard (also when a pull switched it on since: no bag was checked for
-      // this save): the packer the Hub set for this scale (Hub ADR 0012), code and name, no batch.
-      // Nobody set: no packer, as before.
-      packing_assigned_packer(packer_code, sizeof packer_code, packer_name, sizeof packer_name);
-    }
-    store_saved(saved, for_trade, tare_value, hilo, gate.overridden, packer_code, packer_name, bag_batch_id);
+    store_saved(saved, ctx.for_trade, ctx.tare_value, hilo, ctx.alarm_override, ctx.packer_code, ctx.packer_name,
+                ctx.bag_batch_id);
     // The bag comes off only now that the weighing is queued: a packers pull from here on finds it
-    // among the weighings not sent yet (weighings_unsent_bags) and keeps its bag off (round 7).
-    if (judged.tracked) packers_on_saved(packer_code, &hilo, bag_batch_id);
-    // Packs per size since the board started, for its web page.
-    if (pack && hilo.on) packing_on_saved(hilo.code);
+    // among the weighings not sent yet (weighings_unsent_bags) and keeps its bag off (round 7). A
+    // miss uses no bag (wsoft_packer_counts_save).
+    if (ctx.tracked) packers_on_saved(ctx.packer_code, &hilo, ctx.bag_batch_id);
+    // Packs per size and misses since the board started, for its web page.
+    if (hilo.on && hilo.packing) packing_on_saved(hilo);
   }
 
   portENTER_CRITICAL(&lock);
@@ -414,14 +488,19 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     char weight[16];
     format_weight(saved.value, saved.decimals, weight, sizeof weight);
     char tare_text[16];
-    format_weight(tare_value, saved.decimals, tare_text, sizeof tare_text);
+    format_weight(ctx.tare_value, saved.decimals, tare_text, sizeof tare_text);
+    const char *kind = !hilo.packing                    ? ""
+                       : !lifted                         ? " PACK"
+                       : hilo.state == WSOFT_HILO_PASS   ? " LIFT-OFF PACK"
+                       : hilo.state == WSOFT_HILO_LOW    ? " LIFT-OFF MISS LOW"
+                                                         : " LIFT-OFF MISS HIGH";
     WSOFT_LOG.printf("WEIGH saved seq=%lu weight=%s %s tare=%s %s for_trade=%d hilo=%s %s%s%s\n",
-                   (unsigned long)saved.seq, weight, weight_unit_text(saved.unit), tare_text, tapped ? "tap" : "auto",
-                   for_trade ? 1 : 0,
+                   (unsigned long)saved.seq, weight, weight_unit_text(saved.unit), tare_text,
+                   tapped && !lifted ? "tap" : "auto", ctx.for_trade ? 1 : 0,
                    hilo.on ? hilo.code : "-", hilo.on ? wsoft_hilo_state_wire(hilo.state) : "",
-                   hilo.overridden ? " OVERRIDE" : "", hilo.packing ? " PACK" : "");
-    if (gate.overridden) WSOFT_LOG.printf("WEIGH seq=%lu saved THROUGH A JUNCTION BOX ALARM (alarm test switch on)\n",
-                                          (unsigned long)saved.seq);
+                   hilo.overridden ? " OVERRIDE" : "", kind);
+    if (ctx.alarm_override) WSOFT_LOG.printf("WEIGH seq=%lu saved THROUGH A JUNCTION BOX ALARM (alarm test switch on)\n",
+                                             (unsigned long)saved.seq);
   } else if (tapped) {
     WSOFT_LOG.printf("WEIGH save refused: %s\n", wsoft_save_result_text(result));
   }

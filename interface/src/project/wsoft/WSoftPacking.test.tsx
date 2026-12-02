@@ -61,7 +61,8 @@ test('shows the sizes the Hub set, lightest first, with the packs counted, the p
   expect(text).toContain('Pack sizes');
   expect(text).toContain('Auto pack sizes: ON');
   expect(text).toContain(
-    'Each steady load inside a size saves by itself. The scale must read 0 between bags. ' +
+    'A bag counts when it has stood still for the steady time, and saves when it is lifted off (the scale ' +
+      'reads 0). If it is filled on, the last steady weight counts. A bag outside every size saves as a miss. ' +
       'A bag lifted off and put back counts again.'
   );
   expect(text).not.toContain('counts once');
@@ -79,6 +80,17 @@ test('shows the sizes the Hub set, lightest first, with the packs counted, the p
       'tap, or PACKER USE over USB). This packer takes over only once they sign out here.'
   );
   expect(text).toContain('Last fetched from the Hub: 12 s ago.');
+});
+
+test('misses since the start show under the table (Hub ADR 0013)', async () => {
+  await render({ ...HUB_SET, misses: { low: 2, high: 1 } });
+  expect(container.textContent).toContain('Misses since start: 2 too light · 1 too heavy');
+  expect(container.textContent).toContain('The Hub\'s reports keep every pack and miss.');
+});
+
+test('a board that sends no misses shows no misses line', async () => {
+  await render(HUB_SET);
+  expect(container.textContent).not.toContain('Misses since start');
 });
 
 test('sizes with nobody set: "Nobody", and no packer help', async () => {

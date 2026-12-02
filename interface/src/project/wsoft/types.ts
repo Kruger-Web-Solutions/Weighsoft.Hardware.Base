@@ -428,6 +428,14 @@ export interface WSoftPackingSize {
   count: number;
 }
 
+/** Misses since the scale started (Hub ADR 0013): bags saved outside every size as they came off. */
+export interface WSoftPackingMisses {
+  /** Too light: under the nearest size (LOW). */
+  low: number;
+  /** Too heavy: over the nearest size (HIGH). */
+  high: number;
+}
+
 /** The packer the Hub set for this scale ("Who packs here"). */
 export interface WSoftPackingPacker {
   code: string;
@@ -445,6 +453,8 @@ export interface WSoftPacking {
   steady_s: number;
   /** At most 8, in the Hub's order. No two ranges share a gram. */
   sizes: WSoftPackingSize[];
+  /** Misses since the scale started (Hub ADR 0013). Absent from a board without lift-off saves. */
+  misses?: WSoftPackingMisses;
   /** null = nobody set on the Hub. */
   packer: WSoftPackingPacker | null;
   /** Code of the size the scale picked for the weight now; null when none. */

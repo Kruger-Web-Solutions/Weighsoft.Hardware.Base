@@ -883,6 +883,8 @@ static void gather(Facts *f) {
   // Auto pack mode saves by itself, even with the Auto save switch off: the live page counts it
   // down like Auto save. The menu's AUTO SAVE tile keeps showing the switch itself.
   in.auto_save = weigh.auto_save || (packing && in.page == WSOFT_UI_PAGE_LIVE);
+  // It saves a bag as it comes off (Hub ADR 0013): the count is until the bag counts (READY IN 3).
+  in.lift_off = packing;
   in.pending = weigh.pending;
   if (weigh.last_result != WSOFT_SAVE_NONE && millis() - weigh.last_result_ms < RESULT_MS) in.recent = weigh.last_result;
   in.saved_seq = weigh.last.seq;

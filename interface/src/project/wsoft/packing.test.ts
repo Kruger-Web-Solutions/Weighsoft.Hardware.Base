@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
-  ageText, currentText, fetchText, FETCH_STALE_S, headline, HUB_WITHOUT_PACKING, NOTHING_SET, PACKER_HELP, packerText,
-  rangeText, sortedSizes, stateWords, targetText
+  ageText, currentText, fetchText, FETCH_STALE_S, headline, HUB_WITHOUT_PACKING, missesText, NOTHING_SET, PACKER_HELP,
+  packerText, rangeText, sortedSizes, stateWords, targetText
 } from './packing';
 import { WSoftPacking, WSoftPackingSize } from './types';
 
@@ -68,12 +68,19 @@ describe('pack size state words', () => {
   });
 
   it('says what the scale does while it counts, and never promises one count per bag', () => {
-    // The saver takes a new load after any reading of 0 or less, so a bag lifted off and put back counts again.
+    // Hub ADR 0013: a bag saves as it comes off, with its last steady weight. The saver takes a new load
+    // after any reading of 0 or less, so a bag lifted off and put back counts again.
     expect(stateWords(HUB_SET)).toBe(
-      'Each steady load inside a size saves by itself. The scale must read 0 between bags. ' +
+      'A bag counts when it has stood still for the steady time, and saves when it is lifted off (the scale ' +
+        'reads 0). If it is filled on, the last steady weight counts. A bag outside every size saves as a miss. ' +
         'A bag lifted off and put back counts again.'
     );
     expect(stateWords(HUB_SET)).not.toContain('counts once');
+  });
+
+  it('counts misses as too light and too heavy', () => {
+    expect(missesText({ low: 2, high: 1 })).toBe('Misses since start: 2 too light · 1 too heavy');
+    expect(missesText({ low: 0, high: 0 })).toBe('Misses since start: 0 too light · 0 too heavy');
   });
 
   it('says where pack sizes are set when the scale holds none', () => {

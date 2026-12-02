@@ -8,9 +8,9 @@
 
 #include <packing.h>
 
-// At most, on the board (16-byte slots): 9 keys + 8 sizes + 8 x 6 keys + the packer's 2 = 67 slots
-// (1072 B), plus every text copied in at full length (8 codes and names, the packer's code and name,
-// current: 579 B) = 1651 B. 2 KB leaves room.
+// At most, on the board (16-byte slots): 9 keys + 8 sizes + 8 x 6 keys + the packer's 2 + the
+// misses' 2 + 1 = 70 slots (1120 B), plus every text copied in at full length (8 codes and names,
+// the packer's code and name, current: 579 B) = 1699 B. 2 KB leaves room.
 static const size_t PACKING_JSON_SIZE = 2048;
 
 namespace {
@@ -68,6 +68,10 @@ void sendPacking(AsyncWebServerRequest* request) {
     row["high_g"] = p.high_g;
     row["count"] = info.counts[i];
   }
+  // Misses since the board started (Hub ADR 0013): bags saved outside every size as they came off.
+  JsonObject misses = root.createNestedObject("misses");
+  misses["low"] = info.misses_low;
+  misses["high"] = info.misses_high;
   if (info.cfg.has_packer) {
     JsonObject packer = root.createNestedObject("packer");
     packer["code"] = copied(info.cfg.packer_code);

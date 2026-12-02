@@ -27,9 +27,13 @@ void weighings_set_source(const char *name);
 // this reading back (WsoftWeighingSaver::update). product = the Hi-Lo product in use, or
 // nullptr: a saved weighing keeps its Hi-Lo result (judged on the net weight) for the Hub.
 // packing = product is the pack size auto pack mode picked for this reading (Hub ADR 0012,
-// packing.h): the load saves by itself even with the Auto save switch off, after steady_ms of
-// stillness (the Hub's steady time), and its stamp says tolerance.source "hub-packing-v1".
-// Every other save rule stays. packing false (the default): exactly as before.
+// packing.h): the load saves by itself even with the Auto save switch off, and its stamp says
+// tolerance.source "hub-packing-v1". It counts once it stood still for steady_ms (the Hub's
+// steady time) and is saved when it comes off (Hub ADR 0013: a live reading of 0), with the
+// weight, time, size, tare and packer of the moment it counted; outside every size it is saved as
+// a miss (LOW or HIGH). A load nearer to empty than to every size is never saved by itself. A tap
+// saves the load on the scale at once, as before. Every other save rule stays. packing false (the
+// default): exactly as before.
 // Returns the result of this pass (WSOFT_SAVE_NONE most of the time).
 WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t value, int decimals, int unit,
                                  bool for_trade, int32_t tare_value, WsoftSaveResult hold,

@@ -1,9 +1,10 @@
 import { gramsToKg } from './products';
-import { WSoftPacking, WSoftPackingPacker, WSoftPackingSize } from './types';
+import { WSoftPacking, WSoftPackingMisses, WSoftPackingPacker, WSoftPackingSize } from './types';
 
 // Words for the read-only Pack sizes card on the Live tab (Hub ADR 0012). The Hub's scale page sets the
-// sizes; the board picks the size whose limits hold each steady load, saves it by itself and counts it.
-// This page only shows what the board holds, in the same words as the Hub's card.
+// sizes; the board picks the size for each load. A load that stood still for the steady time is saved by
+// itself when the bag comes off (Hub ADR 0013) and counted: inside a size as a pack, outside every size as
+// a miss. This page only shows what the board holds, in the same words as the Hub's card.
 
 /** The card's words when the scale holds no pack sizes. */
 export const NOTHING_SET = 'Pack sizes are set on the Hub, on this scale\'s page.';
@@ -52,9 +53,14 @@ export const stateWords = (packing: WSoftPacking): string => {
   }
   if (!hasSizes) return packing.auto ? `Switched on at the Hub, but no size reached the scale. ${NOTHING_SET}` : NOTHING_SET;
   if (!packing.active) return 'Switched off at the Hub: the scale keeps these sizes but does not count them.';
-  return 'Each steady load inside a size saves by itself. The scale must read 0 between bags. ' +
+  return 'A bag counts when it has stood still for the steady time, and saves when it is lifted off (the scale ' +
+    'reads 0). If it is filled on, the last steady weight counts. A bag outside every size saves as a miss. ' +
     'A bag lifted off and put back counts again.';
 };
+
+/** Misses since the scale started (Hub ADR 0013): "Misses since start: 2 too light · 1 too heavy". */
+export const missesText = (misses: WSoftPackingMisses): string =>
+  `Misses since start: ${misses.low} too light · ${misses.high} too heavy`;
 
 /** "Thandi (P001)", or "Nobody" when the Hub set no packer for this scale. */
 export const packerText = (packer: WSoftPackingPacker | null): string => (packer ? `${packer.name} (${packer.code})` : 'Nobody');
