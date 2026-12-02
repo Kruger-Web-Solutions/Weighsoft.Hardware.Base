@@ -166,6 +166,15 @@ Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), 
 ## Ledger (1 Dec 2026, SAST)
 
 - Jurien: "ok build it" on the plan. Hub ADR 0012 accepted; intel packet and ADR committed (Hub `43287ef`).
-- To fill in when the job ends: test counts before and after in both repos, each new test seen red first,
-  CI `wsoft_cyd28` flash and RAM bytes against `master`, and what is still not done (at least the bench
-  flash).
+- Build and two review rounds (1-2 Dec 2026): host tests 347 -> 387 (26 suites, also clean under ASan +
+  UBSan); interface 56 -> 80 tests (12 suites). Each new test was seen red on the code before its fix. The
+  ESP glue (`packing.cpp`, `packers.cpp`) ran in scratch harnesses with stub headers: 111 + 63 checks, clean
+  under ASan + UBSan.
+- CI (round 1, against `master`): `wsoft_cyd28` RAM 116,924 bytes (master 116,844), flash 2,505,724 (master
+  2,494,816); `node32s` RAM 65,512 (same as master), flash 2,696,245 (master 2,695,189). The round-2 numbers
+  are in PR #97's checks.
+- Review fixes: CodeRabbit's 7 comments on #97 (UTF-8 cut, one packer per save, flash retry, nothrow JSON,
+  one request at a time on the card, the wait helper); round 2: signed-in packers come first again, pack
+  sizes bound to the pairing key id (`kid`), the bag double-count text corrected.
+- Not done: no flash or bench run on a real headless board (needs Rhyno's go). Owner question 7 (should the
+  light show a held save?) is open. Known limit: the 1 kg trap.
