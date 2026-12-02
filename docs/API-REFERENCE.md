@@ -918,7 +918,8 @@ Pack sizes card shows this.
   write of this list that fails (a full flash) is tried again at once, then 10 s later, the wait doubling up to
   10 minutes (not faster, to spare the flash), until one works. A packer the Hub makes a floor manager leaves
   the strip at the next pull (floor managers never pack). With a packer set in "Who packs here", the strip gets
-  the remembered packers back (not selected) at each pull and when the packer is set. A screenless scale shows
+  the remembered packers back (not selected) at each pull and when the packer is set (at a start, only once
+  the board has checked the pairing they were written under: round 7). A screenless scale shows
   its strip only in the copy of its screen on the Live page (a tap there is a tap on the scale); over USB,
   `PACKER USE <code>` puts a remembered packer back and selects them (only while a packer is set in "Who packs
   here"; with nobody set, `PACKER IN` again), and `PACKER OUT <code>` signs them out here (once nobody is
@@ -934,7 +935,16 @@ Pack sizes card shows this.
   The board sends it to the Hub as soon as it can, before it fetches the packer list again. Until a pull shows
   the Hub heard it, a Hub that still has that packer signed in here is not believed, and after a restart the
   board asks the Hub again. So the Hub coming back never signs the packer in here again. The board keeps every
-  such sign-out (room for the whole packer list), however many packers sign out while the Hub is away.
+  such sign-out (room for the whole packer list), however many packers sign out while the Hub is away. A
+  sign-in on this scale that the board checks itself (the Hub away: `PACKER IN`, or the PIN pad) drops that
+  packer's sign-out still waiting to be sent, so the Hub never signs out a packer who is signed in here again
+  (round 7). One already on its way cannot be called back: the Hub then shows them signed out, as for any
+  sign-in it never heard.
+- Bags left: a pull's packer list counts only the weighings the Hub has. When the board takes the list it takes
+  the bags of its saves not sent yet off again (stamped with that batch and counted: PASS, an override, or no
+  Hi-Lo), and a save queues its weighing before its bag comes off, so a pull never gives back a bag a save here
+  used (round 7). At worst the board counts a bag too few until the next pull after that weighing is sent (a
+  save landing while a pull is taken, or a Hub answer lost on the way), never one too many.
 - The Hub's packer is not on the strip or the PACKER tile (those show packers signed in on this scale only);
   the packer list marks the packer whose bags count ACTIVE (a tap on "NO BAGS LEFT" opens the list at its first
   page of 6: with more packers, page on to find it).
@@ -988,9 +998,11 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
   this scale wins (and with packers signed in here but none selected, or after a pull took the last one away,
   the save waits for a tap, or `PACKER IN` / `PACKER USE` over USB); otherwise the Hub's packer is used, also
   with `auto` off. With bag tracking on, the
-  packer, their name and their open batch are taken in the same step as the bag check, so a pull that changes
-  the packer list just before the weighing is stored never changes or drops the stamp, and the bag comes off
-  the batch stamped on the weighing only (a batch the Hub swapped in meanwhile is not counted).
+  packer, their name and their open batch are taken in the same step as the bag check, and so is bag tracking
+  on or off: a pull that changes the packer list or that switch just before the weighing is stored never
+  changes or drops the stamp (round 7). The weighing is always stored. The board counts the bag off the stamped
+  batch only: if a pull swapped in another batch for that packer meanwhile, this board counts it off neither
+  (the new batch keeps its bags), and the Hub counts it on the stamped batch when the weighing arrives.
 - **Golden vector**: `test/test_wsoft_packing/hub-packing-v1-fixtures.json`, byte-identical with the Hub's
   `server/test/fixtures/hub-packing-v1-fixtures.json`. Never regenerate it.
 - **Old and new**: an old board never sends this request, and its other exchanges with the Hub did not change. A

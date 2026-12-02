@@ -232,6 +232,21 @@ Also open: the version stays 0.7.0 (`src/version.h`, `interface/package.json`), 
   board. Host tests 400 -> 403 (26 suites, plain and ASan + UBSan). Glue probes on the real `packers.cpp`
   and `packing.cpp`: the race (D), the full strip and restart (B), two pairing cases (E) and the eviction
   hold, each red on `501230d` and green now; the backoff (11 checks) and the older harness (79 checks) pass.
+- Round 7 (2 Dec, CodeRabbit on `7797d73`, 5 notes; each code one reproduced red on `7797d73` first): a pull no
+  longer gives back a bag a save here used. The Hub's bags left leave out the weighings it has not got, so
+  `packers_take` takes the bags of the board's unsent saves off again first (`wsoft_packer_less_unsent`, fed by
+  `weighings_unsent_bags`), and a save queues its weighing before its bag comes off; at worst a bag too few
+  until the next pull after that weighing is sent, never one too many. At a start the strip is not refilled
+  before `packers_bind_pairing` (another pairing's "signed in here" marks put a packer on the strip whom the
+  operator could select). Bag tracking on or off is read with the save guard (`PackersSaveMeta::tracked`) and
+  the save follows that one reading, both ways. A sign-in the board checks itself (USB `PACKER IN`, the PIN pad
+  with the Hub away) drops that packer's sign-out still waiting for the Hub (`hub_cancel_sign_out`; one already
+  on its way cannot be called back). The API reference now says what happens to a swapped batch (the weighing
+  is stored; this board counts it off neither batch; the Hub counts it on the stamped one). Host tests 403 ->
+  404 (26 suites, plain and ASan + UBSan). Glue probes on the real `weighings.cpp`, `packers.cpp`, `packing.cpp`
+  and `hub.cpp` (scratch stubs): a pull after the save and in the middle of it, a start under another pairing,
+  bag tracking switched off and on between the guard and the stamp, and the superseded sign-out: red on
+  `7797d73`, green now; the control cases (a sent weighing, the same pairing) pass on both.
 - Not done: no flash or bench run on a real headless board (needs Rhyno's go). Owner question 7 (should the
   light show a held save?) is open. Known limit: the 1 kg trap.
 - NVS room (corrected in round 6; owner decision needed before bag tracking goes on, older than this work):

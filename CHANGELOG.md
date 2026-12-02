@@ -40,8 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sign-out on this scale hands it to the Hub's packer: when a pull takes the last packer signed in
   here away (signed in on another scale, where the Hub may still have an older session of a sign-in
   it never heard), saves wait for a packer to sign in here, also after a restart. With bag tracking on, the packer, name and batch are taken
-  with the bag check, and the bag comes off the stamped batch only; a packer the Hub makes a floor
-  manager leaves the strip. A Hub without
+  with the bag check, as is the bag tracking switch itself, and the bag comes off the stamped batch only; a packer
+  the Hub makes a floor manager leaves the strip. A pull's bags left leave out the weighings the Hub has
+  not got yet, so the board takes those bags off again: a pull never gives back a bag a save here used.
+  A sign-in the board checks itself drops that packer's sign-out still waiting for the Hub, and at a start
+  nobody from another pairing's packer list shows on the strip. A Hub without
   pack sizes answers 403 and is asked again after 10 minutes. Pack sizes are kept as one flash value
   with the pairing key id they were signed for: a pairing change clears them, a start with another
   pairing (or none) never uses them, and a failed write is tried again 1, 2, 4 ... pulls later (at most
