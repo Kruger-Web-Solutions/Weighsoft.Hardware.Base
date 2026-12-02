@@ -284,3 +284,19 @@ bool wsoft_packing_nearer_empty(const WsoftHiloProduct &size, int32_t net_value,
   // 10^decimals: nothing is rounded. 2 * 2^31 * 10^6 and any int32 target times 10^9 fit in int64.
   return 2 * (int64_t)net_value * per_unit < (int64_t)size.target_g * scale;
 }
+
+WsoftPackingTally wsoft_packing_tally(const WsoftPackingConfig &cfg, const WsoftHiloStamp &stamp, size_t *index_out) {
+  if (!stamp.on || stamp.code[0] == 0) return WSOFT_PACKING_TALLY_NONE;
+  if (stamp.state == WSOFT_HILO_PASS || stamp.overridden) {
+    size_t n = cfg.count <= WSOFT_PACKING_MAX ? cfg.count : WSOFT_PACKING_MAX;
+    for (size_t i = 0; i < n; i++) {
+      if (strcmp(cfg.sizes[i].code, stamp.code) != 0) continue;
+      if (index_out != nullptr) *index_out = i;
+      return WSOFT_PACKING_TALLY_PACK;
+    }
+    return WSOFT_PACKING_TALLY_NONE;
+  }
+  if (stamp.state == WSOFT_HILO_LOW) return WSOFT_PACKING_TALLY_MISS_LOW;
+  if (stamp.state == WSOFT_HILO_HIGH) return WSOFT_PACKING_TALLY_MISS_HIGH;
+  return WSOFT_PACKING_TALLY_NONE;
+}

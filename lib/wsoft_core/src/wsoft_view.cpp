@@ -99,7 +99,7 @@ void wsoft_feed_write(const WSoftSnapshot &s, WSoftJsonSink &out) {
 // null when nothing stops a save.
 static void write_notice(const WSoftSnapshot &s, WSoftJsonSink &out) {
   WsoftSaveNotice notice;
-  if (!s.valid || !wsoft_save_notice(s.save_waiting, &notice)) {
+  if (!s.valid || !wsoft_save_notice_lift(s.save_waiting, "BAGS", s.lift_off, &notice)) {
     out.put_null("notice_code");
     out.put_null("notice_title");
     out.put_null("notice_detail");

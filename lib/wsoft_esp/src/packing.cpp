@@ -339,20 +339,21 @@ bool packing_assigned_packer(char *code, size_t code_size, char *name, size_t na
 }
 
 void packing_on_saved(const WsoftHiloStamp &stamp) {
-  if (live_p == nullptr || !stamp.on || stamp.code[0] == 0) return;
+  if (live_p == nullptr) return;
   portENTER_CRITICAL(&lock);
-  if (stamp.state == WSOFT_HILO_PASS || stamp.overridden) {
-    size_t n = live_p->cfg.count <= WSOFT_PACKING_MAX ? live_p->cfg.count : WSOFT_PACKING_MAX;
-    for (size_t i = 0; i < n; i++) {
-      if (strcmp(live_p->cfg.sizes[i].code, stamp.code) == 0) {
-        live_p->counts[i]++;
-        break;
-      }
-    }
-  } else if (stamp.state == WSOFT_HILO_LOW) {
-    live_p->misses_low++;
-  } else if (stamp.state == WSOFT_HILO_HIGH) {
-    live_p->misses_high++;
+  size_t index = 0;
+  switch (wsoft_packing_tally(live_p->cfg, stamp, &index)) {  // the rule is host-tested (wsoft_packing)
+    case WSOFT_PACKING_TALLY_PACK:
+      live_p->counts[index]++;
+      break;
+    case WSOFT_PACKING_TALLY_MISS_LOW:
+      live_p->misses_low++;
+      break;
+    case WSOFT_PACKING_TALLY_MISS_HIGH:
+      live_p->misses_high++;
+      break;
+    case WSOFT_PACKING_TALLY_NONE:
+      break;
   }
   portEXIT_CRITICAL(&lock);
 }

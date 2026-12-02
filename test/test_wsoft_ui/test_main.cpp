@@ -314,6 +314,29 @@ void test_model_the_band_above_the_weight() {
   TEST_ASSERT_EQUAL(WSOFT_UI_SLOT_NONE, model.slot);
 }
 
+// Auto pack mode (Hub ADR 0013) saves a bag outside every size as a miss when it comes off, so the
+// yellow band says so, not the second-tap hint. An empty scoop left on while a bag waits is red.
+void test_model_the_band_in_auto_pack_mode() {
+  WsoftUiInput in = weighing();
+  in.auto_save = true;
+  in.lift_off = true;
+  in.zone = WSOFT_RELAY_LOW;
+  in.waiting = WSOFT_SAVE_OUT_OF_LIMITS;
+  wsoft_ui_model(in, &model);
+  TEST_ASSERT_EQUAL(WSOFT_UI_SLOT_WAIT, model.slot);
+  TEST_ASSERT_EQUAL_STRING("OUTSIDE HI-LO LIMITS", model.slot_title);
+  TEST_ASSERT_EQUAL_STRING("Fix it or it counts as a miss", model.slot_detail);
+  in.lift_off = false;
+  wsoft_ui_model(in, &model);
+  TEST_ASSERT_EQUAL(WSOFT_UI_SLOT_WAIT, model.slot);
+  TEST_ASSERT_EQUAL_STRING("Tap SAVE twice to save anyway", model.slot_detail);
+  in.lift_off = true;
+  in.waiting = WSOFT_SAVE_NEED_ZERO;
+  wsoft_ui_model(in, &model);
+  TEST_ASSERT_EQUAL(WSOFT_UI_SLOT_STOP, model.slot);
+  TEST_ASSERT_EQUAL_STRING("TAKE THE LOAD OFF", model.slot_title);
+}
+
 void test_model_trade_row() {
   WsoftUiInput in = weighing();
   in.audit = 7;
@@ -1157,6 +1180,7 @@ int main(int, char **) {
   RUN_TEST(test_tap_boxes);
   RUN_TEST(test_model_status_bar);
   RUN_TEST(test_model_the_band_above_the_weight);
+  RUN_TEST(test_model_the_band_in_auto_pack_mode);
   RUN_TEST(test_model_trade_row);
   RUN_TEST(test_model_weight_and_gross);
   RUN_TEST(test_model_hilo_follows_the_relay_zone);

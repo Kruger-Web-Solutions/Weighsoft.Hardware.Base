@@ -52,6 +52,9 @@ struct WSoftSnapshot {
   // What stops a save right now (WsoftWeighingSaver::waiting). The view writes it as the
   // notice_* fields: the big message over the weight, the same words as the board's screen.
   WsoftSaveResult save_waiting = WSOFT_SAVE_NONE;
+  // Auto pack mode (Hub ADR 0013, WsoftWeighingSaver::lift_off): a bag outside every size is saved
+  // as a miss when it comes off, so the OUT_OF_LIMITS notice says "Fix it or it counts as a miss".
+  bool lift_off = false;
   // The alarm test switch is on (WSoftSettingsData.alarm_test_save). It only acts while
   // Approval is OFF; the web page warns about it either way.
   bool alarm_test = false;

@@ -35,6 +35,7 @@ static uint32_t last_result_ms = 0;
 static TradeWeight last_saved;
 static WsoftSaveResult waiting = WSOFT_SAVE_NONE;  // under lock
 static int countdown = 0;                          // under lock
+static bool lift_off = false;                      // under lock: the saver's lift_off(), false on a Writer
 static uint32_t result_count = 0;                   // under lock: Save results since boot
 static void (*remote_save)() = nullptr;             // Writer role: Save taps go to the weigh board
 static WsoftSaveResult remote_waiting = WSOFT_SAVE_NO_SIGNAL;  // under lock
@@ -373,6 +374,24 @@ static void packer_for(const PackersSaveMeta &judged, SaveContext *c) {
   }
 }
 
+// Auto pack mode (Hub ADR 0013): the bag that waited to come off was dropped, not saved. The saver
+// drops it when lift-off goes off, on a Writer, with no room at the lift (a guard only: a bag waits
+// only while there is room), or when a newer weight stood still but cannot be saved (its notice
+// says why). Screen task only.
+static void log_dropped_bag(WsoftSaveResult result, WsoftSaveResult hold) {
+  char why[64];
+  if (!saver.lift_off()) {
+    snprintf(why, sizeof why, "auto pack mode is off or has no size for this weight");
+  } else if (hold == WSOFT_SAVE_WRITER) {
+    snprintf(why, sizeof why, "Writer mode");
+  } else if (result == WSOFT_SAVE_FULL) {
+    snprintf(why, sizeof why, "memory full");
+  } else {
+    snprintf(why, sizeof why, "the newer weight cannot be saved: %s", wsoft_save_result_text(saver.waiting()));
+  }
+  WSOFT_LOG.printf("WEIGH lift-off: the bag that waited was dropped, not saved (%s)\n", why);
+}
+
 WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t value, int decimals, int unit,
                                  bool for_trade, int32_t tare_value, WsoftSaveResult hold,
                                  const WsoftHiloProduct *product, bool packing, uint32_t steady_ms) {
@@ -425,11 +444,12 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
   // own wait (WSOFT_AUTO_SAVE_MS), exactly as before.
   saver.set_auto_save_ms(wsoft_auto_save_wait_ms(pack, steady_ms));
   // Auto pack mode saves a bag as it comes off (Hub ADR 0013; needs the snapshot). A load nearer to
-  // empty than to the size the pick chose (an empty bag, a scoop, a hand) is not a bag.
+  // empty than to the size the pick chose (an empty bag, a scoop, a hand) is not a bag. had_pending
+  // is read first: turning lift-off off drops the bag that waits, and that drop is logged too.
+  bool had_pending = saver.has_pending();
   saver.set_lift_off(pack && lift_p != nullptr);
   bool bag = !(pack && state != WSOFT_HILO_PASS &&
                wsoft_packing_nearer_empty(*product, value - tare_value, decimals, unit));
-  bool had_pending = saver.has_pending();
   WsoftSaveResult result = saver.update(r, automatic, tapped, full, &saved, hold, state, bag);
   // A bag that just counted: keep what its save needs from this reading (see LiftSnapshot).
   if (lift_p != nullptr && saver.has_pending() && saver.pending_gen() != lift_p->gen) {
@@ -448,9 +468,7 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     WSOFT_LOG.printf("WEIGH lift-off seq=%lu: snapshot %lu is not the pending load %lu\n", (unsigned long)saved.seq,
                      (unsigned long)lift_p->gen, (unsigned long)saver.pending_gen());
   }
-  if (result == WSOFT_SAVE_FULL && had_pending && !saver.has_pending()) {
-    WSOFT_LOG.println("WEIGH lift-off save lost: memory full");
-  }
+  if (had_pending && !saver.has_pending() && result != WSOFT_SAVE_SAVED) log_dropped_bag(result, hold);
   SaveContext now;
   const SaveContext &ctx = lifted ? lift_p->ctx : now;
   if (result == WSOFT_SAVE_SAVED && !lifted) {
@@ -475,6 +493,7 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
   portENTER_CRITICAL(&lock);
   waiting = remote_save != nullptr ? remote_waiting : saver.waiting();
   countdown = remote_save != nullptr ? 0 : saver.countdown();
+  lift_off = remote_save == nullptr && saver.lift_off();
   if (tapped) save_answered = requests;
   if (result != WSOFT_SAVE_NONE) {
     result_count++;
@@ -579,6 +598,7 @@ void weighings_info(WeighingsInfo *out) {
   out->last_result_ms = last_result_ms;
   out->waiting = waiting;
   out->countdown = countdown;
+  out->lift_off = lift_off;
   portEXIT_CRITICAL(&lock);
 }
 

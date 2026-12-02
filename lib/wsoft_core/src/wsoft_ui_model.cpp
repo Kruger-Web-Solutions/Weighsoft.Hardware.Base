@@ -95,11 +95,12 @@ static void bar(const WsoftUiInput &in, WsoftUiModel *m) {
 }
 
 // The band above the weight: a red save notice first (nothing saves until the person acts),
-// then the Wi-Fi alert, then a yellow notice. "All is well" notices never take the band.
+// then the Wi-Fi alert, then a yellow notice. "All is well" notices never take the band. In auto
+// pack mode a bag outside every size is saved as a miss when it comes off: the band says so.
 static void slot(const WsoftUiInput &in, WsoftUiModel *m) {
   WsoftSaveNotice notice;
   const char *unit_label = in.packer_on && in.pack_unit[0] ? in.pack_unit : "bags";
-  bool on = wsoft_save_notice_unit(in.waiting, unit_label, &notice) && notice.level != WSOFT_NOTICE_INFO;
+  bool on = wsoft_save_notice_lift(in.waiting, unit_label, in.lift_off, &notice) && notice.level != WSOFT_NOTICE_INFO;
   if (on && notice.level == WSOFT_NOTICE_STOP) m->slot = WSOFT_UI_SLOT_STOP;
   else if (in.wifi_alert) m->slot = WSOFT_UI_SLOT_WIFI;
   else if (on) m->slot = WSOFT_UI_SLOT_WAIT;

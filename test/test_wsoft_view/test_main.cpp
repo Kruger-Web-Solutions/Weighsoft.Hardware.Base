@@ -239,6 +239,23 @@ void test_notice_lift_the_bag_off_is_an_info() {
   TEST_ASSERT_TRUE(has(j, "\"notice_level\":\"info\""));
 }
 
+// Auto pack mode (Hub ADR 0013): a bag outside every size is saved as a miss when it comes off, so
+// the web page says so, as the screen does. Without auto pack mode the second-tap hint stays.
+void test_notice_for_a_miss_in_auto_pack_mode() {
+  WSoftSnapshot s = live(2800);
+  s.save_waiting = WSOFT_SAVE_OUT_OF_LIMITS;
+  s.lift_off = true;
+  std::string j = view(s);
+  TEST_ASSERT_TRUE(has(j, "\"notice_code\":\"OUT_OF_LIMITS\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_title\":\"OUTSIDE HI-LO LIMITS\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_detail\":\"Fix it or it counts as a miss\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_level\":\"wait\""));
+  s.lift_off = false;
+  j = view(s);
+  TEST_ASSERT_TRUE(has(j, "\"notice_title\":\"OUTSIDE HI-LO LIMITS\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_detail\":\"Tap SAVE twice to save anyway\""));
+}
+
 // ---------- RS232 weight text ----------
 
 void test_rs232_source_is_reported() {
@@ -411,6 +428,7 @@ int main(int, char **) {
   RUN_TEST(test_load_cell_source_is_reported);
   RUN_TEST(test_notice_says_what_stops_a_save);
   RUN_TEST(test_notice_lift_the_bag_off_is_an_info);
+  RUN_TEST(test_notice_for_a_miss_in_auto_pack_mode);
   RUN_TEST(test_weight_text_parses_sign_digits_and_decimals);
   RUN_TEST(test_weight_text_rejects_non_weights_without_change);
   RUN_TEST(test_feed_weight_is_the_number_or_nothing);

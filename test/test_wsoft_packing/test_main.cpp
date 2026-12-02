@@ -1058,11 +1058,106 @@ void test_nearer_empty_at_its_edges() {
   TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(top, 2147483647, 0, 3));
   TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(top, 49999999, 0, 3));
   TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(top, 50000000, 0, 3));
+  // A wide size (the Hub allows low_g down to 1): inside it is always a bag, even under half the target.
+  WsoftHiloProduct wide = bag1;
+  wide.target_g = 1000;
+  wide.low_g = 400;
+  wide.high_g = 1100;
+  TEST_ASSERT_FALSE(wsoft_packing_nearer_empty(wide, 450, 3, 1));
+  TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(wide, 399, 3, 1));
   // A unit or decimals the pick does not take.
   TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, 3, 0));
   TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, 3, 4));
   TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, 10, 1));
   TEST_ASSERT_TRUE(wsoft_packing_nearer_empty(bag1, 1000, -1, 1));
+}
+
+// What a saved weighing adds to the board's counts (Hub ADR 0013; the board's packing_on_saved
+// counts with it): a pack in the size with its exact code, a miss as too light or too heavy.
+static WsoftHiloStamp tally_stamp(const char *code, WsoftHiloState state, bool overridden) {
+  WsoftHiloStamp s;
+  s.on = true;
+  strcpy(s.code, code);
+  s.state = state;
+  s.overridden = overridden;
+  s.auto_saved = !overridden;
+  s.packing = true;
+  return s;
+}
+
+static WsoftPackingTally tally(const WsoftPackingConfig &cfg, const WsoftHiloStamp &stamp, size_t *index) {
+  *index = 99;  // left alone unless it is a pack
+  return wsoft_packing_tally(cfg, stamp, index);
+}
+
+void test_tally_counts_a_pack_in_its_size_and_a_miss_as_too_light_or_too_heavy() {
+  WsoftPackingConfig cfg = fixture_config();  // BAG1KG, BAG3KG, BAG5KG
+  size_t index = 0;
+  // A pack: PASS, or outside the limits and saved by the operator's second tap.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK, tally(cfg, tally_stamp("BAG1KG", WSOFT_HILO_PASS, false), &index));
+  TEST_ASSERT_EQUAL(0, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK, tally(cfg, tally_stamp("BAG5KG", WSOFT_HILO_PASS, false), &index));
+  TEST_ASSERT_EQUAL(2, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK, tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_LOW, true), &index));
+  TEST_ASSERT_EQUAL(1, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK, tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_HIGH, true), &index));
+  TEST_ASSERT_EQUAL(1, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK, tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_NONE, true), &index));
+  TEST_ASSERT_EQUAL(1, (int)index);
+  // A pack whose size is gone (the Hub changed the sizes), or a code in another case: not counted.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, tally_stamp("BAG2KG", WSOFT_HILO_PASS, false), &index));
+  TEST_ASSERT_EQUAL(99, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, tally_stamp("bag3kg", WSOFT_HILO_PASS, false), &index));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, tally_stamp("BAG2KG", WSOFT_HILO_LOW, true), &index));
+  TEST_ASSERT_EQUAL(99, (int)index);
+  // A miss: LOW or HIGH without an override, whatever the code.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_MISS_LOW, tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_LOW, false), &index));
+  TEST_ASSERT_EQUAL(99, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_MISS_HIGH, tally(cfg, tally_stamp("BAG5KG", WSOFT_HILO_HIGH, false), &index));
+  TEST_ASSERT_EQUAL(99, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_MISS_LOW, tally(cfg, tally_stamp("BAG2KG", WSOFT_HILO_LOW, false), &index));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_MISS_HIGH, tally(cfg, tally_stamp("BAG2KG", WSOFT_HILO_HIGH, false), &index));
+  // Nothing: no Hi-Lo state, a stamp that is not on, or one with no code.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_NONE, false), &index));
+  WsoftHiloStamp off = tally_stamp("BAG3KG", WSOFT_HILO_PASS, false);
+  off.on = false;
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, off, &index));
+  off.state = WSOFT_HILO_LOW;
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, off, &index));
+  WsoftHiloStamp no_code = tally_stamp("", WSOFT_HILO_HIGH, false);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, no_code, &index));
+  no_code.state = WSOFT_HILO_PASS;
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, no_code, &index));
+  TEST_ASSERT_EQUAL(99, (int)index);
+  // index_out may be null.
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK,
+                    wsoft_packing_tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_PASS, false), nullptr));
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_MISS_LOW,
+                    wsoft_packing_tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_LOW, false), nullptr));
+  // The first size with the code wins, and only the sizes count says are read.
+  strcpy(cfg.sizes[2].code, "BAG3KG");
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK, tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_PASS, false), &index));
+  TEST_ASSERT_EQUAL(1, (int)index);
+  cfg = fixture_config();
+  cfg.count = 1;
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, tally_stamp("BAG3KG", WSOFT_HILO_PASS, false), &index));
+  cfg.count = 0;
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, tally_stamp("BAG1KG", WSOFT_HILO_PASS, false), &index));
+}
+
+// A count past 8 (a bad copy) never reads past the 8 sizes there are.
+void test_tally_reads_at_most_8_sizes() {
+  WsoftPackingConfig cfg;
+  cfg.auto_on = true;
+  cfg.count = 200;
+  for (size_t i = 0; i < WSOFT_PACKING_MAX; i++) {
+    snprintf(cfg.sizes[i].code, sizeof cfg.sizes[i].code, "S%u", (unsigned)i);
+  }
+  size_t index = 0;
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_PACK, tally(cfg, tally_stamp("S7", WSOFT_HILO_PASS, false), &index));
+  TEST_ASSERT_EQUAL(7, (int)index);
+  TEST_ASSERT_EQUAL(WSOFT_PACKING_TALLY_NONE, tally(cfg, tally_stamp("S8", WSOFT_HILO_PASS, false), &index));
+  TEST_ASSERT_EQUAL(99, (int)index);
 }
 
 // Off: the same loads with the pick off are judged like any load without a product (NONE).
@@ -1107,6 +1202,8 @@ int main(int, char **) {
   RUN_TEST(test_auto_pack_mode_counts_each_bag_once_inside_its_size);
   RUN_TEST(test_auto_pack_mode_saves_misses_as_they_come_off);
   RUN_TEST(test_nearer_empty_at_its_edges);
+  RUN_TEST(test_tally_counts_a_pack_in_its_size_and_a_miss_as_too_light_or_too_heavy);
+  RUN_TEST(test_tally_reads_at_most_8_sizes);
   RUN_TEST(test_auto_pack_mode_off_changes_nothing);
   return UNITY_END();
 }
