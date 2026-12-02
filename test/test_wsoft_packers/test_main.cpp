@@ -539,6 +539,39 @@ void test_sign_out_here_stands_until_the_hub_agrees() {
   TEST_ASSERT_TRUE(wsoft_packer_local_has_out(local, "P002"));
 }
 
+// #97 follow-up: right before the Hub task sends a queued sign-out it asks this check (under the
+// packers lock, packers_signed_in_here) and drops the sign-out only for a packer signed in here
+// again. A stale "signed in here" from the Hub must never drop one the Hub still needs.
+void test_a_queued_sign_out_is_dropped_only_for_a_packer_signed_in_here_again() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  roster.packers[1].signed_in_here = true;  // P002 signed in online earlier: the Hub has the session
+  WsoftPackerLocal local;
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P002"));
+  // P002 signs out here; the sign-out waits for the Hub: sent.
+  TEST_ASSERT_TRUE(wsoft_packer_mark_signed_out(&roster, "P002"));
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_out(&local, roster, "P002"));
+  TEST_ASSERT_FALSE(wsoft_packer_signed_in_here(roster, &local, "P002"));
+  // The Hub's old mark back in the roster (a restart before the roster was saved): still sent.
+  roster.packers[1].signed_in_here = true;
+  TEST_ASSERT_FALSE(wsoft_packer_signed_in_here(roster, &local, "P002"));
+  roster.packers[1].signed_in_here = false;
+  // P002 signs in here again, the PIN checked on this board (the Hub away): dropped.
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P002"));
+  TEST_ASSERT_TRUE(wsoft_packer_signed_in_here(roster, &local, "p002"));
+  // And out again before it was sent: sent after all.
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_out(&local, roster, "P002"));
+  TEST_ASSERT_FALSE(wsoft_packer_signed_in_here(roster, &local, "P002"));
+  // A code not in the packer list, or a floor manager: sent, as before.
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P009"));
+  TEST_ASSERT_FALSE(wsoft_packer_signed_in_here(roster, &local, "P009"));
+  roster.packers[0].floor_manager = true;
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P001"));
+  TEST_ASSERT_FALSE(wsoft_packer_signed_in_here(roster, &local, "P001"));
+  TEST_ASSERT_FALSE(wsoft_packer_signed_in_here(roster, &local, ""));
+  TEST_ASSERT_FALSE(wsoft_packer_signed_in_here(roster, &local, nullptr));
+}
+
 // A remembered sign-in ends when a pull says the packer is gone: signed in on another scale (the
 // Hub evicts the code), not active or deleted (not in the roster), or now a floor manager.
 void test_remembered_sign_ins_end_when_a_pull_says_they_are_gone() {
@@ -1378,6 +1411,7 @@ int main(int, char **) {
   RUN_TEST(test_mark_signed_out_changes_only_a_packer_signed_in_here);
   RUN_TEST(test_offline_sign_in_keeps_packs_through_a_break_and_a_restart);
   RUN_TEST(test_sign_out_here_stands_until_the_hub_agrees);
+  RUN_TEST(test_a_queued_sign_out_is_dropped_only_for_a_packer_signed_in_here_again);
   RUN_TEST(test_remembered_sign_ins_end_when_a_pull_says_they_are_gone);
   RUN_TEST(test_local_lists_add_once_stay_bounded_and_check_a_flash_copy);
   RUN_TEST(test_a_packer_made_floor_manager_leaves_the_strip);

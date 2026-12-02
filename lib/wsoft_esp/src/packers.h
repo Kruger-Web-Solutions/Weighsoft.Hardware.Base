@@ -86,6 +86,10 @@ bool packers_select(const char *code, uint32_t now_ms);
 // signed in here, and remembered as signed out until a pull shows the Hub agrees (the caller
 // also queues the sign-out for the Hub, which sends it once the Hub can be reached).
 bool packers_sign_out(const char *code);
+// True when code is a packer still signed in on this scale (wsoft_packer_signed_in_here, under the
+// lock): signed in here again after a sign-out here. The Hub task asks it right before it sends a
+// queued sign-out (hub.cpp) and drops that sign-out when it is true.
+bool packers_signed_in_here(const char *code);
 void packers_tick(uint32_t now_ms);
 
 // Lightweight getters & UI snapshots into caller-provided buffers (never return large structs by value).

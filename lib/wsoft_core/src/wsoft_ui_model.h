@@ -56,6 +56,9 @@ struct WsoftUiInput {
   // saving
   bool writer = false;        // Writer mode: this board never saves
   bool auto_save = false;
+  // Auto pack mode (Hub ADR 0013): a bag saves as it comes off, so the countdown is the time until
+  // the bag counts ("READY IN 3"), not until a save.
+  bool lift_off = false;
   int countdown = 0;          // seconds until auto save saves this load (3, 2, 1); 0 = none
   size_t pending = 0;         // saved, not yet taken by the Hub
   WsoftSaveResult recent = WSOFT_SAVE_NONE;     // the last Save result while under 3 s old

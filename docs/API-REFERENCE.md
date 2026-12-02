@@ -818,20 +818,21 @@ Update weight forwarder configuration.
 - Skips forwarding if WiFi disconnected
 - Errors are logged to `last_error` field and forwarding continues
 
-### W-Soft: pack sizes from the Hub (Hub ADR 0012)
+### W-Soft: pack sizes from the Hub (Hub ADR 0012, 0013)
 
 The other W-Soft board routes are listed on the board's Information tab and described in
 `docs/WSOFT-WAVESHARE43.md`, `docs/WSOFT-CYD28.md` and `docs/READER-WRITER-SETUP.md`; their JSON is
 mirrored in `interface/src/project/wsoft/types.ts`. This section covers the pack sizes a Hub sets for
 one scale: up to 8 Hub products with their own limits, an auto switch, a steady time and who packs
-there. The board picks the size whose limits hold each steady load, saves it by itself and counts it.
-Off on every scale until an admin switches it on at the Hub. One part works with the switch off: a packer
+there. The board picks the size for each load. A bag that stood still for the steady time counts, and is
+saved by itself when it comes off the scale (Hub ADR 0013): inside a size as a pack, outside every size as
+a miss. Off on every scale until an admin switches it on at the Hub. One part works with the switch off: a packer
 set in "Who packs here" goes on the scale's saves (see Behavior). Every W-Soft board.
 
 #### GET /rest/wsoftPacking
 
 The pack sizes the Hub set for this scale, what the board does with them, and the packs it counted per
-size since it started. Read-only: the sizes are set on the Hub's page for the scale. The Live tab's
+size and the misses since it started. Read-only: the sizes are set on the Hub's page for the scale. The Live tab's
 Pack sizes card shows this.
 
 **Security**: IS_AUTHENTICATED
@@ -848,6 +849,7 @@ Pack sizes card shows this.
     { "code": "BAG3KG", "name": "3 kg bag", "target_g": 3000, "low_g": 2970, "high_g": 3100, "count": 40 },
     { "code": "BAG5KG", "name": "5 kg bag", "target_g": 5000, "low_g": 4950, "high_g": 5150, "count": 7 }
   ],
+  "misses": { "low": 2, "high": 1 },
   "packer": { "code": "P001", "name": "Thandi" },
   "current": "BAG1KG",
   "last_ok_s": 12,
@@ -859,10 +861,15 @@ Pack sizes card shows this.
 
 - `active`: auto pack mode now: `auto` is on and the board holds at least one size
 - `auto`: the Hub's switch ("Count pack sizes automatically")
-- `steady_s`: seconds (1 to 9) the weight must stand still before the board saves it by itself
+- `steady_s`: seconds (1 to 9) the weight must stand still before a bag counts. It is saved when it comes
+  off (see Behavior)
 - `sizes`: at most 8, in the Hub's order, limits in whole grams (`1 <= low_g <= target_g <= high_g <= 99999999`);
   no two ranges share a gram. `count` = packs this board saved in that size since it started, overrides
   included (RAM only; the Hub's reports keep every pack)
+- `misses`: bags this board saved outside every size since it started (Hub ADR 0013): `low` too light,
+  `high` too heavy against the nearest size. RAM only: a restart or a pairing change clears them. They stay
+  when the Hub changes the sizes (a size that goes takes its `count` with it, not the misses). The Hub's
+  Packers report counts them per packer per day. A board without lift-off saves does not send it
 - `packer`: who packs here, set on the Hub; `null` = nobody. Used with `auto` off too (see Behavior)
 - `current`: code of the size the board picked for the weight now; `null` when none
 - `last_ok_s`: seconds since the last good fetch from the Hub; `null` when none since the board started
@@ -873,31 +880,89 @@ Pack sizes card shows this.
 
 - In auto pack mode each reading takes the first size whose `low_g`..`high_g` holds the net weight (limits
   included, the same exact maths as a Hi-Lo check). With none, it takes the size with the nearest target
-  (a tie goes to the earlier size), which is then LOW or HIGH: the light shows orange or red and auto save
-  waits.
-- A load outside every size can still be saved by hand. A second Save tap within 5 s on the same weight (on
-  the board's screen, on its web page through `POST /rest/wsoftSave`, or on a Writer) saves it as an operator
-  override. It is stamped with the nearest size's code, `state` `LOW` or `HIGH` and
-  `tolerance.operator_override: true`. This board's `count` and the Hub's reports (daily and packers) count it
-  under that size, marked as an override.
+  (a tie goes to the earlier size), which is then LOW or HIGH: the light shows orange or red. A bag that
+  stands still there is saved as a miss when it comes off (below). A miss is judged against the nearest size
+  only, so a bigger bag lifted before it is full can count as a heavy miss of a smaller size.
+- A load outside every size can still be saved by hand. In auto pack mode a bag there gets the notice `OUTSIDE
+  HI-LO LIMITS`, "Fix it or it counts as a miss" (on the screen and the web page; a load that is not a bag,
+  below, gets no such notice because it never counts by itself). A second Save tap within 5 s on
+  the same weight (on the board's screen, on its web page through `POST /rest/wsoftSave`, or on a Writer) still
+  saves it as an operator override: a pack saved by force. It is stamped with the nearest size's code, `state`
+  `LOW` or `HIGH` and `tolerance.operator_override: true`. This board's `count` and the Hub's reports (daily
+  and packers) count it under that size, marked as an override.
 - On this board the light, the relays, the screen, the Control room and the save all use that one pick.
 - A Writer does not. It follows the feed's `product`, which stays the weigh board's Hi-Lo pick (or none). So in
   auto pack mode a Writer shows the Hi-Lo product, not the pack size. Its notice band still shows the weigh
   board's save messages (outside limits, no bags, no packer), and in auto pack mode those come from the pack
-  sizes. Do not use a Writer as the packer's light.
-- The light and the relays show the weight zone only, not a stopped save. A steady pack inside a size shows
-  green but is not counted while its save is stopped by: no packer or no bags left (bag tracking on), 32 packs
-  waiting to be sent (Wi-Fi or Hub down), no clock (a restart with no internet time and no Hub), or no 0 on
-  the scale since the last save. The signs are the board's own screen (its notice band, on a board that has
-  one), its web page (Live tab), the Hub's Control room while the board reaches the Hub, and the Hub's IDLE
-  warning after 10 minutes with no weighing, once the scale has saved one (OFFLINE when the board cannot reach
-  the Hub).
-- A steady weight inside a size saves by itself after `steady_s`, also with the Auto save switch off. All other
-  save rules stay. The scale must read 0 between bags. That does not make one bag count once: a counted bag
-  lifted off until the scale reads 0 and put back counts again. With bag tracking on, each count uses one of
-  the packer's issued bags, so a bag counted twice makes the scale stop one bag early (NO BAGS LEFT) while the
-  packer still holds an empty bag. The Hub's report does not flag it: check for a spare empty bag when a
-  packer runs out early.
+  sizes. For outside the limits it keeps the second-tap words (a Writer with no pack sizes of its own): two
+  taps there still save an override. Do not use a Writer as the packer's light.
+- The light and the relays show the weight zone only, not a stopped save. Green means the weight is in a size
+  now, not that the bag counted: keep the bag on until it has stood still for `steady_s` (the screen says READY
+  IN 3, 2, 1, then LIFT TO SAVE). A steady pack inside a size shows green but is not counted while its save is
+  stopped by: no packer or no bags left (bag tracking on), 32 packs waiting to be sent (Wi-Fi or Hub down), no
+  clock (a restart with no internet time and no Hub), or no 0 on the scale since the last save. The signs are
+  the board's own screen (its notice band, on a board that has one), its web page (Live tab), the Hub's Control
+  room while the board reaches the Hub, and the Hub's IDLE warning after 10 minutes with no weighing, once the
+  scale has saved one (OFFLINE when the board cannot reach the Hub).
+- Lift-off saves (Hub ADR 0013). A bag counts when it has stood still for `steady_s` (also with the Auto save
+  switch off) with nothing stopping a save, but it is not saved then. The board keeps it in RAM and saves it
+  when it comes off: the next live reading of 0 or less. The weighing carries the weight, the time, the size,
+  the tare, the packer and the batch of the moment it counted, never those of the empty scale. A bag filled on
+  that stands still again replaces it: the last steady weight wins, so a pause part way up no longer counts
+  as a smaller bag. A bag that stays still counts once for that still spell. While a bag inside a size waits,
+  the board says LIFT TO SAVE (save notice `LIFT`, an info: no notice band). The scale must read 0 between
+  bags, as before. A Save tap saves the load on the scale at once, as before (also the second-tap override),
+  and the bag that waited is then not saved again.
+- While it stands still, a pack that waits stays a pack, as Auto save would have saved it at that moment. New
+  limits from the Hub that put its weight outside the size do not undo it. A miss that waits is judged again
+  when its Hi-Lo state changes while it stands still: a top-up inside the RS485 stable range, or new limits
+  from the Hub. The new verdict replaces it at once (a pack or a miss, with the time of that moment). A lost
+  poll or a short signal gap keeps the bag that waits (the same weight, time and stamp) when the weight
+  comes back the same: within the RS485 stable range, or exactly the same on RS232, a load cell or a range
+  of 0. A different weight is a new steady weight; "the same" is judged from where the scale settled, so one
+  noisy reading near the old weight never makes a bag that moved the same bag. While the weight stays the same, a hold that started since
+  then (no packer, no bags left, an alarm) never drops the bag that waits, also when it stops a new verdict
+  from replacing it: the bag is saved as it counted, unless the hold clears first while it is still on.
+- A bag outside every size (LOW or HIGH against the nearest size) that stood still is saved the same way, as
+  a miss: an ordinary weighing whose `hi_lo` has `state` `LOW` or `HIGH`, the nearest size's code and
+  limits, `tolerance.source` `"hub-packing-v1"` and no `operator_override`. A miss uses no bag. It counts in
+  `misses` here; the Hub's Packers report counts it per packer per day. Fix a bag on the scale: a bag that
+  stood still outside every size for `steady_s` and is then taken off to fix it counts as a miss, and the fixed
+  bag counts again, as a pack, when it stands still.
+- Not a bag: a load inside no size and lighter than half the nearest size's target (an empty bag, an empty
+  scoop, a hand) never counts by itself, gets no `OUTSIDE HI-LO LIMITS` notice (the light still shows its zone), and
+  never drops a bag that waits to come off. This is about a light load on
+  its own, for example an empty scoop left on after the bag came off: the board then says TAKE THE LOAD OFF, a
+  Save tap is refused, and the bag that waited is saved at the 0. Anything set down WITH a bag that waits is
+  one load with it: if it stands still for `steady_s`, it is a new steady weight and replaces that bag, often
+  as a miss. Lift the bag off before you put anything else on the scale. A load of half the nearest size or
+  more (a full scoop, a tub of product, two small bags together) that stands still counts as a bag: it is
+  saved when it comes off, as a miss unless its weight is inside a size.
+- Dropped, never saved: when a newer steady weight (not the same weight as the bag that waits, see above)
+  stands still but cannot be saved (no packer or no bags left with bag tracking on, no clock, an alarm, the
+  RS485 setup's blanking or below Min; "not steady yet" only waits), when auto pack mode goes off (the Hub's
+  switch, the sizes removed, a pairing change), when a Save tap saves the load, and at a restart (RAM only). A
+  Writer never has a bag that waits. While the board runs, each drop but the tap's is logged:
+  `WEIGH lift-off: the bag that waited was dropped, not saved (<why>)`. `<why>` is `auto pack mode is off or
+  has no size for this weight`, `memory full`, or `the newer weight cannot be saved: <the save words>` (for
+  example `Tap packer name`).
+- A full outbox (32 weighings waiting) never loses a bag that waits: a bag only waits while there is room, and
+  only a save adds to the outbox. The board still checks at the lift, as a guard (`memory full` above). What
+  holds the scale at that 0 (a hold, the packer check, an alarm, the clock) does not stop the save: it was all
+  checked when the bag counted. A 0 with no live signal is not a lift-off. A bag lifted while the signal was
+  lost is saved at the first live 0 after the signal comes back, if the scale reads 0 then. The log says
+  `LIFT-OFF PACK` or `LIFT-OFF MISS LOW` / `HIGH` on each such save.
+- Known limits: a bag lifted before its last weight stood still is saved with the last weight that did (a
+  quick lift after a pause at 1 kg still counts 1 kg; a pause just under a size and then a quick top-up counts
+  a miss). With an RS485 stable range, a pack topped up inside that range keeps the weight it counted with. A
+  counted bag lifted off until the scale reads 0 and put back counts again. With bag tracking on, each pack
+  uses one of the packer's issued bags, so a bag counted twice makes the scale stop one bag early (NO BAGS
+  LEFT) while the packer still holds an empty bag. The Hub's report does not flag it: check for a spare empty
+  bag when a packer runs out early. A quick swap where the scale never reads 0 loses one of the two bags: a
+  new bag within the RS485 stable range of the waiting bag's weight (exactly the same weight on a range of 0)
+  is taken as that bag, so the weighing keeps the earlier time and packer; any other new bag replaces it. A
+  signal gap in which the waiting bag comes off and a new bag goes on works the same way. A restart while a
+  bag waits loses it. Misses take room among the 32 unsent weighings too.
 - While it is on it wins over the picked Hi-Lo product and over the board's own Pack-Size Auto-Save (Settings).
   With it off, both work as before.
 - The packer works with the switch off too. A packer set in "Who packs here" is stamped on every save
@@ -938,7 +1003,8 @@ Pack sizes card shows this.
   such sign-out (room for the whole packer list), however many packers sign out while the Hub is away. A
   sign-in on this scale that the board checks itself (the Hub away: `PACKER IN`, or the PIN pad) drops that
   packer's sign-out still waiting to be sent, so the Hub never signs out a packer who is signed in here again
-  (round 7). One already on its way cannot be called back: the Hub then shows them signed out, as for any
+  (round 7). The board checks again right before it sends a sign-out and drops it when that packer is signed
+  in here again. One already on its way cannot be called back: the Hub then shows them signed out, as for any
   sign-in it never heard.
 - Bags left: a pull's packer list counts only the weighings the Hub has. When the board takes the list it takes
   the bags of its saves not sent yet off again (stamped with that batch and counted: PASS, an override, or no
@@ -994,6 +1060,8 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
   followed by `HUB SAVE`. An emptied namespace counts as nothing stored.
 - **On the weighing**: no new keys. The size rides in the existing `hi_lo` block (`product_code` = the size's code,
   with its limits) and its `tolerance.source` is `"hub-packing-v1"` (a picked Hi-Lo product says `"hub-hilo-v1"`).
+  A bag saved as it came off (Hub ADR 0013) has `committed_at` = the moment it counted and `auto_saved` true; a
+  miss has `state` `LOW` or `HIGH` and no `operator_override`.
   The packer goes in the existing `packer_id` / `packer_name`: with bag tracking on, the packer selected on
   this scale wins (and with packers signed in here but none selected, or after a pull took the last one away,
   the save waits for a tap, or `PACKER IN` / `PACKER USE` over USB); otherwise the Hub's packer is used, also
@@ -1006,7 +1074,10 @@ How the board fetches its pack sizes. The board asks; the Hub never connects to 
 - **Golden vector**: `test/test_wsoft_packing/hub-packing-v1-fixtures.json`, byte-identical with the Hub's
   `server/test/fixtures/hub-packing-v1-fixtures.json`. Never regenerate it.
 - **Old and new**: an old board never sends this request, and its other exchanges with the Hub did not change. A
-  new board on an old Hub gets 403 (`MISSING_REQUEST_HEADER`) and asks again after 10 minutes.
+  new board on an old Hub gets 403 (`MISSING_REQUEST_HEADER`) and asks again after 10 minutes. Lift-off saves
+  (Hub ADR 0013) changed no exchange: a miss is an ordinary weighing, which a Hub without the Misses column
+  stores and shows as a LOW or HIGH Hi-Lo check. A board before lift-off saves keeps saving at the steady moment
+  and sends no misses.
 
 ## WebSocket Endpoints
 

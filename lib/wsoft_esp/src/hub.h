@@ -32,7 +32,8 @@ void hub_packer_auth_cancel(uint32_t job_id);
 // A packer signed in on this scale again, the board checking the PIN itself (the Hub away): a
 // sign-out of that packer still waiting to be sent is dropped, so the Hub never signs out a packer
 // who is signed in here now. Call it only after packers_sign_in_offline() said OK. A sign-out already
-// on its way cannot be called back (round 7).
+// on its way cannot be called back (round 7). The Hub task also checks right before it sends one
+// (packers_signed_in_here), so a sign-in made before that moment drops it too.
 void hub_cancel_sign_out(const char *code);
 bool hub_packer_auth(const char *code, const char *pin, const char *action, WsoftPackerAuthReply *out);
 void hub_trigger_bag_events_push();

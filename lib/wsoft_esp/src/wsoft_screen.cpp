@@ -374,6 +374,7 @@ static void publish_snapshot(const Reading &r, bool fresh, TradeCheck check, Hub
   WeighingsInfo weigh;
   weighings_info(&weigh);
   next.save_waiting = weigh.waiting;
+  next.lift_off = weigh.lift_off;
   portENTER_CRITICAL(&snapshot_lock);
   snapshot = next;
   portEXIT_CRITICAL(&snapshot_lock);

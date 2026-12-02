@@ -20,9 +20,11 @@
 // Auto pack mode = auto on and at least one size. Then, for each reading, the screen task asks
 // packing_pick() for the size whose limits hold the net weight (else the nearest one, LOW or HIGH),
 // and that size replaces the Hi-Lo product for the save, the stamp, the relays, the light and the
-// screen. Each such save goes by itself after the Hub's steady time and is counted per size.
-// Off by default: nothing changes until the Hub sends auto on with a size. The packer the Hub sets
-// is stamped on saved weighings (weighings.cpp, packers.cpp) whether auto is on or not.
+// screen. A load that stood still for the Hub's steady time is saved by itself when the bag comes
+// off the scale (Hub ADR 0013, weighings.cpp): inside a size as a pack, counted per size; outside
+// every size as a miss (LOW or HIGH), counted as too light or too heavy (wsoft_packing_tally). Off
+// by default: nothing changes until the Hub sends auto on with a size. The packer the Hub sets is
+// stamped on saved weighings (weighings.cpp, packers.cpp) whether auto is on or not.
 
 #include <Arduino.h>
 
@@ -72,15 +74,19 @@ bool packing_current(WsoftHiloProduct *out);
 // Any task: the packer the Hub set for this scale ("Who packs here"), its name safe to put in a
 // weighing. False (and "" in both) when none is set.
 bool packing_assigned_packer(char *code, size_t code_size, char *name, size_t name_size);
-// Screen task: a weighing was saved in auto pack mode in the size with this code. Counted per size
-// since the board started (RAM only).
-void packing_on_saved(const char *code);
+// Screen task: a weighing was saved in auto pack mode with this stamp. A pack (PASS, or outside the
+// limits by the operator's second tap) counts in its size; a miss (LOW or HIGH without an override,
+// Hub ADR 0013) counts as too light or too heavy (the rule: wsoft_packing_tally, host-tested). Since
+// the board started (RAM only).
+void packing_on_saved(const WsoftHiloStamp &stamp);
 
 // Web page (GET /rest/wsoftPacking). Filled through a pointer: about 0.7 KB, so the caller keeps
 // it on the heap, never on a task's stack.
 struct PackingInfo {
   WsoftPackingConfig cfg;                   // the last good answer (cleared: nothing set)
   uint32_t counts[WSOFT_PACKING_MAX] = {};  // packs saved per size since the board started, as cfg.sizes
+  uint32_t misses_low = 0;                  // misses saved since then (Hub ADR 0013): too light ...
+  uint32_t misses_high = 0;                 // ... and too heavy
   bool active = false;                      // auto pack mode: auto on and at least one size
   bool has_current = false;                 // a pack size is in use for the weight now
   char current[WSOFT_HILO_CODE_MAX + 1] = "";

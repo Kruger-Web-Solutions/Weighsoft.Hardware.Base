@@ -221,11 +221,44 @@ void test_notice_says_what_stops_a_save() {
   TEST_ASSERT_TRUE(has(view(s), "\"notice_level\":\"wait\""));
   s.save_waiting = WSOFT_SAVE_ALREADY;
   TEST_ASSERT_TRUE(has(view(s), "\"notice_level\":\"info\""));
+  s.save_waiting = WSOFT_SAVE_NO_BAGS;  // the status JSON names bags, in auto pack mode too
+  TEST_ASSERT_TRUE(has(view(s), "\"notice_title\":\"NO BAGS LEFT\""));
+  s.lift_off = true;
+  TEST_ASSERT_TRUE(has(view(s), "\"notice_title\":\"NO BAGS LEFT\""));
+  s.lift_off = false;
   s.save_waiting = WSOFT_SAVE_EMPTY;  // an empty scale is not a problem
   TEST_ASSERT_TRUE(has(view(s), "\"notice_code\":null"));
   s.valid = false;  // before the first poll: nothing
   s.save_waiting = WSOFT_SAVE_NEED_ZERO;
   TEST_ASSERT_TRUE(has(view(s), "\"notice_code\":null"));
+}
+
+// Auto pack mode (Hub ADR 0013): the bag counted and saves as it comes off. An info, not a stop.
+void test_notice_lift_the_bag_off_is_an_info() {
+  WSoftSnapshot s = live(3050);
+  s.save_waiting = WSOFT_SAVE_LIFT;
+  std::string j = view(s);
+  TEST_ASSERT_TRUE(has(j, "\"notice_code\":\"LIFT\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_title\":\"LIFT THE BAG OFF\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_detail\":\"It saves when it comes off\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_level\":\"info\""));
+}
+
+// Auto pack mode (Hub ADR 0013): a bag outside every size is saved as a miss when it comes off, so
+// the web page says so, as the screen does. Without auto pack mode the second-tap hint stays.
+void test_notice_for_a_miss_in_auto_pack_mode() {
+  WSoftSnapshot s = live(2800);
+  s.save_waiting = WSOFT_SAVE_OUT_OF_LIMITS;
+  s.lift_off = true;
+  std::string j = view(s);
+  TEST_ASSERT_TRUE(has(j, "\"notice_code\":\"OUT_OF_LIMITS\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_title\":\"OUTSIDE HI-LO LIMITS\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_detail\":\"Fix it or it counts as a miss\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_level\":\"wait\""));
+  s.lift_off = false;
+  j = view(s);
+  TEST_ASSERT_TRUE(has(j, "\"notice_title\":\"OUTSIDE HI-LO LIMITS\""));
+  TEST_ASSERT_TRUE(has(j, "\"notice_detail\":\"Tap SAVE twice to save anyway\""));
 }
 
 // ---------- RS232 weight text ----------
@@ -399,6 +432,8 @@ int main(int, char **) {
   RUN_TEST(test_rs232_source_is_reported);
   RUN_TEST(test_load_cell_source_is_reported);
   RUN_TEST(test_notice_says_what_stops_a_save);
+  RUN_TEST(test_notice_lift_the_bag_off_is_an_info);
+  RUN_TEST(test_notice_for_a_miss_in_auto_pack_mode);
   RUN_TEST(test_weight_text_parses_sign_digits_and_decimals);
   RUN_TEST(test_weight_text_rejects_non_weights_without_change);
   RUN_TEST(test_feed_weight_is_the_number_or_nothing);

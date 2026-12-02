@@ -13,7 +13,9 @@
 //    "packer":{"code":"P001","name":"Thandi"}}
 // Auto pack mode = auto on and at least one size. Then each load is judged against the sizes:
 // the size whose limits hold the net weight is the product for that load (wsoft_packing_pick),
-// saved by itself after the steady time and stamped with tolerance.source "hub-packing-v1".
+// else the nearest one (LOW or HIGH), stamped with tolerance.source "hub-packing-v1". A load still
+// for the steady time is saved when the bag comes off the scale (Hub ADR 0013, the board's saver):
+// inside a size as a pack, outside every size as a miss (LOW or HIGH, no operator override).
 // Off by default: a cleared config is not active, and nothing changes until the Hub sends one.
 
 #include <stddef.h>
@@ -106,3 +108,25 @@ uint32_t wsoft_packing_steady_ms(const WsoftPackingConfig &cfg);
 // may be null. Reads at most WSOFT_PACKING_MAX sizes, whatever count says.
 bool wsoft_packing_pick(const WsoftPackingConfig &cfg, int32_t net_value, int decimals, int unit,
                         size_t *index_out, WsoftHiloState *state_out);
+
+// Not a bag (Hub ADR 0013): true when net_value is not inside size (low_g..high_g, limits included)
+// and twice the net is lighter than the size's target, exactly (the same integer maths as the pick).
+// A net of 0 or less, or a unit or decimals the pick does not take, is true too. The board asks it
+// with the size the pick chose (the nearest target), so true = nearer to empty than to every size:
+// an empty bag, a scoop, a hand. Such a load never waits to be saved as it comes off.
+bool wsoft_packing_nearer_empty(const WsoftHiloProduct &size, int32_t net_value, int decimals, int unit);
+
+// What a saved weighing adds to the board's counts in auto pack mode (Hub ADR 0013), from its Hi-Lo
+// stamp: the glue's packing_on_saved counts with it. NONE when the stamp is not on or has no code.
+// A pack (PASS, or saved by the operator's second tap): PACK, with *index_out = the FIRST size
+// whose code is exactly stamp.code (strcmp; reads at most WSOFT_PACKING_MAX sizes, whatever count
+// says), or NONE when no size has that code (the Hub changed the sizes). Else LOW is MISS_LOW (too
+// light) and HIGH is MISS_HIGH (too heavy); any other state is NONE. index_out may be null; it is
+// set only for PACK.
+enum WsoftPackingTally : uint8_t {
+  WSOFT_PACKING_TALLY_NONE = 0,
+  WSOFT_PACKING_TALLY_PACK = 1,
+  WSOFT_PACKING_TALLY_MISS_LOW = 2,
+  WSOFT_PACKING_TALLY_MISS_HIGH = 3,
+};
+WsoftPackingTally wsoft_packing_tally(const WsoftPackingConfig &cfg, const WsoftHiloStamp &stamp, size_t *index_out);

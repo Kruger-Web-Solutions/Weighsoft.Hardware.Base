@@ -16,9 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /api/v1/ingest/packing` and keeps it in flash (NVS `packing`); a pairing change or
   `HUB CLEAR` clears it. While it is on, each reading takes the size whose limits hold the
   net weight (else the nearest size, LOW or HIGH) for the board's light, relays, screen and save;
-  a Writer keeps following the Hi-Lo pick. A steady weight inside a size saves by itself after the
-  steady time, also with Auto save off. Outside every size auto save waits, but a second Save tap
-  within 5 s still saves it as an override under the nearest size. The weighing carries the size
+  a Writer keeps following the Hi-Lo pick. A bag that stands still for the steady time counts by
+  itself, also with Auto save off, and is saved when it comes off the scale (Hub ADR 0013, under
+  Changed): inside a size as a pack, outside every size as a miss. A second Save tap within 5 s still
+  saves a load outside every size as an override under the nearest size. The weighing carries the size
   in its `hi_lo` block (`tolerance.source` `"hub-packing-v1"`) and the packer in `packer_id` /
   `packer_name`. It wins over the picked Hi-Lo product and the board's own Pack-Size Auto-Save.
   The scale must read 0 between bags; a bag put back after that counts again. The light shows the
@@ -43,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the bag check, as is the bag tracking switch itself, and the bag comes off the stamped batch only; a packer
   the Hub makes a floor manager leaves the strip. A pull's bags left leave out the weighings the Hub has
   not got yet, so the board takes those bags off again: a pull never gives back a bag a save here used.
-  A sign-in the board checks itself drops that packer's sign-out still waiting for the Hub, and at a start
+  A sign-in the board checks itself drops that packer's sign-out still waiting for the Hub (checked again
+  right before each sign-out is sent; host test `test_wsoft_packers` pins the check that drop uses,
+  `wsoft_packer_signed_in_here`), and at a start
   nobody from another pairing's packer list shows on the strip. A Hub without
   pack sizes answers 403 and is asked again after 10 minutes. Pack sizes are kept as one flash value
   with the pairing key id they were signed for: a pairing change clears them, a start with another
@@ -73,6 +76,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Not tried on a board yet.
 
 ### Changed
+- **W-Soft: auto pack mode saves a bag when it comes off, and counts misses** (Jurien, 2 Dec 2026,
+  Hub ADR 0013). A bag still counts when it has stood still for the steady time, but it is saved when the
+  scale reads 0 again, with the weight, time, size, tare and packer of the moment it counted. A bag
+  filled on and still again replaces it (the last steady weight wins), so a pause part way up no
+  longer counts as a smaller bag. A bag outside every size is saved the same way as a miss (LOW or
+  HIGH, no override, no bag used); an empty bag or an empty scoop (under half the nearest size) never
+  counts. While it stands still, a pack that waits stays a pack, and a miss that waits is judged again
+  when its Hi-Lo state changes (a top-up inside the RS485 stable range, new limits from the Hub). A
+  lost poll or a short signal gap keeps the bag that waits, with its weight and time, when the weight
+  comes back the same (where the scale settles is within the RS485 stable range; exactly the same on a
+  range of 0; one noisy reading near the old weight does not make a moved bag the same). While the
+  weight stays the same, a hold or an alarm since then never drops it, also when it stops a new verdict:
+  the bag is saved as it counted. An empty scoop left on after the bag came off shows
+  TAKE THE LOAD OFF, a Save tap on it is refused, and the bag is saved at the 0. In auto pack mode the
+  notice for a bag outside every size says "Fix it or it counts as a miss" (screen and web page); a
+  load that is not a bag gets no such notice, because it never counts by itself. Each
+  bag that waited and was dropped without a save is logged with the reason (`WEIGH lift-off: the bag
+  that waited was dropped, not saved (...)`), in place of the old memory-full-only line. The packs per
+  size and the misses are counted by `wsoft_packing_tally` (host-tested). The screen says READY IN 3,
+  then LIFT TO SAVE; `GET /rest/wsoftPacking` and the Pack sizes card show the misses since the start.
+  Taps save as before. Known limits: a quick lift saves the last weight that stood still; with an RS485
+  stable range a pack keeps the weight it counted with; a restart loses a bag that waits. Only in auto
+  pack mode; every other save is unchanged. Host tests `test_wsoft_weighing`, `test_wsoft_packing`,
+  `test_wsoft_ui`, `test_wsoft_view`; web tests `packing.test.ts`, `WSoftPacking.test.tsx`. Docs:
+  `docs/API-REFERENCE.md`, `docs/READER-WRITER-SETUP.md`, `docs/WSOFT-SCREEN.md`. Not tried on a board
+  yet.
 - **W-Soft: the Waveshare can read an RS232 scale or a load cell** (Rhyno, 23 Nov 2026). One thing
   is plugged in at a time, so the pins follow the source: RS485 on the RS485 plug; RS232 on the
   Sensor plug (GPIO6, receive only, through a MAX3232 like the yellow board); HX711 DT on the

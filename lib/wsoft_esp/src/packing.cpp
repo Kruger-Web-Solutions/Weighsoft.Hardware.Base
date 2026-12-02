@@ -41,6 +41,8 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 struct PackingLive {
   WsoftPackingConfig cfg;                   // the last good answer; cleared = nothing set (off)
   uint32_t counts[WSOFT_PACKING_MAX] = {};  // packs saved per size since boot, as cfg.sizes
+  uint32_t misses_low = 0;                  // misses saved since boot (Hub ADR 0013): too light ...
+  uint32_t misses_high = 0;                 // ... and too heavy
   bool has_pick = false;                    // the last packing_pick() chose a size
   WsoftHiloProduct pick;                    // that size
   // Boot only (setup, before the Hub task starts), for packing_bind_pairing() (wsoft_packing_boot):
@@ -118,10 +120,13 @@ static void save(const WsoftPackingConfig &cfg, const char *key_id) {
   flash_retry_in = flash_retry_wait;
 }
 
-// RAM back to nothing set: no sizes, auto off, no packer, counts and the pick gone. Under the lock.
+// RAM back to nothing set: no sizes, auto off, no packer, counts, misses and the pick gone. Under the
+// lock.
 static void clear_live() {
   wsoft_packing_clear(&live_p->cfg);
   memset(live_p->counts, 0, sizeof live_p->counts);
+  live_p->misses_low = 0;
+  live_p->misses_high = 0;
   live_p->has_pick = false;
 }
 
@@ -333,15 +338,22 @@ bool packing_assigned_packer(char *code, size_t code_size, char *name, size_t na
   return set;
 }
 
-void packing_on_saved(const char *code) {
-  if (live_p == nullptr || code == nullptr || code[0] == 0) return;
+void packing_on_saved(const WsoftHiloStamp &stamp) {
+  if (live_p == nullptr) return;
   portENTER_CRITICAL(&lock);
-  size_t n = live_p->cfg.count <= WSOFT_PACKING_MAX ? live_p->cfg.count : WSOFT_PACKING_MAX;
-  for (size_t i = 0; i < n; i++) {
-    if (strcmp(live_p->cfg.sizes[i].code, code) == 0) {
-      live_p->counts[i]++;
+  size_t index = 0;
+  switch (wsoft_packing_tally(live_p->cfg, stamp, &index)) {  // the rule is host-tested (wsoft_packing)
+    case WSOFT_PACKING_TALLY_PACK:
+      live_p->counts[index]++;
       break;
-    }
+    case WSOFT_PACKING_TALLY_MISS_LOW:
+      live_p->misses_low++;
+      break;
+    case WSOFT_PACKING_TALLY_MISS_HIGH:
+      live_p->misses_high++;
+      break;
+    case WSOFT_PACKING_TALLY_NONE:
+      break;
   }
   portEXIT_CRITICAL(&lock);
 }
@@ -351,6 +363,8 @@ void packing_info(PackingInfo *out) {
   portENTER_CRITICAL(&lock);
   out->cfg = live_p->cfg;
   memcpy(out->counts, live_p->counts, sizeof out->counts);
+  out->misses_low = live_p->misses_low;
+  out->misses_high = live_p->misses_high;
   out->active = wsoft_packing_active(live_p->cfg);
   out->has_current = live_p->has_pick;
   strlcpy(out->current, live_p->has_pick ? live_p->pick.code : "", sizeof out->current);

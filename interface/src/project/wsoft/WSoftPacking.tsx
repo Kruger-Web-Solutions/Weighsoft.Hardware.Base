@@ -5,7 +5,8 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 
 import * as WSoftApi from './api';
 import {
-  currentText, fetchText, headline, PACKER_HELP, packerText, rangeText, sortedSizes, stateWords, STEADY_HELP, targetText
+  currentText, fetchText, headline, missesText, PACKER_HELP, packerText, rangeText, sortedSizes, stateWords, STEADY_HELP,
+  targetText
 } from './packing';
 import { WSoftPacking as Packing } from './types';
 
@@ -13,7 +14,8 @@ const REFRESH_MS = 5000;
 const READ_ERROR = 'Could not read the pack sizes from the board.';
 
 // The pack sizes the Hub set for this scale (Hub ADR 0012), read-only: they are set on the Hub's page for
-// this scale. The board picks the size whose limits hold each steady load, saves it by itself and counts it.
+// this scale. The board picks the size for each load; a load that stood still for the steady time is saved
+// by itself when the bag comes off (Hub ADR 0013): a pack in its size, or a miss outside every size.
 // On a board with no screen this card is the only place to see them.
 const WSoftPacking: FC = () => {
   const [packing, setPacking] = useState<Packing>();
@@ -97,8 +99,11 @@ const WSoftPacking: FC = () => {
               </TableBody>
             </Table>
           </Box>
+          {packing.misses && (
+            <Typography variant="body2" sx={{ mt: 1 }}>{missesText(packing.misses)}</Typography>
+          )}
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            Counts start at 0 when the scale restarts. The Hub&apos;s reports keep every pack.
+            Counts start at 0 when the scale restarts. The Hub&apos;s reports keep every pack and miss.
           </Typography>
         </>
       )}

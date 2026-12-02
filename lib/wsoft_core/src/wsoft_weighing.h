@@ -9,6 +9,10 @@
 // reading of 0 or less) before the next weighing, by tap or by auto save (Rhyno, 8 Nov 2026).
 // Weighings are saved whether trade checks are on or not; the payload says which.
 // With a tare on (RS485 setup), gross, tare and net go out with basis NT; else GS.
+// Auto pack mode (Hub ADR 0013, set_lift_off): a load still for the steady time is not saved then.
+// It waits in RAM as the pending load and is saved when it comes off (the scale shows 0), with its
+// own weight and time; a load that moves and stands still again replaces it (the last steady
+// weight wins). Off by default: every other board saves as above.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -107,6 +111,10 @@ enum WsoftSaveResult {
   // Packer-bag tracking (Hub ADR 0011, only when require_packer_bags is ON).
   WSOFT_SAVE_NEED_PACKER,  // no active packer selected on the shared-scale strip
   WSOFT_SAVE_NO_BAGS,      // selected packer has 0 bags remaining in the open batch
+  // Lift-off mode (Hub ADR 0013), waiting() only: the load on the scale is inside a pack size and
+  // stood still for the steady time; it is saved when it comes off. Last on purpose: the Writer
+  // feed sends these values as numbers, and an older Writer shows nothing for one it does not know.
+  WSOFT_SAVE_LIFT,
 };
 
 class WsoftWeighingSaver {
@@ -120,20 +128,34 @@ class WsoftWeighingSaver {
   // hilo = the Hi-Lo check of this reading's net weight (NONE when no product is picked).
   // LOW or HIGH: auto save waits (the load may still be topped up or taken off), and a tap gives
   // OUT_OF_LIMITS the first time and saves on a second tap (see WSOFT_SAVE_OUT_OF_LIMITS).
+  // bag (lift-off mode only; every other board ignores it): false = this load is not a bag (an
+  // empty bag, an empty scoop, a hand: nearer to empty than to every pack size). It never becomes
+  // the pending load, and it does not drop one either: a scoop left on after the bag came off does
+  // not lose the bag. While a load waits, such a load on the scale gives NEED_ZERO, and a tap on it
+  // is refused with NEED_ZERO (never saved in the bag's place); the bag is saved at the 0. bag is
+  // judged on the whole load on the scale: a scoop set down WITH the waiting bag is a new load.
   WsoftSaveResult update(const TradeReading &r, bool auto_save, bool save_requested, bool queue_full,
                          TradeWeight *issued, WsoftSaveResult hold = WSOFT_SAVE_NONE,
-                         WsoftHiloState hilo = WSOFT_HILO_NONE);
+                         WsoftHiloState hilo = WSOFT_HILO_NONE, bool bag = true);
 
   bool stable() const { return stable_; }
   // What stops a save right now, worked out on every update even when nobody tapped Save,
   // so the screen and the web page can show it big over the weight. NONE when a save (tap or
-  // Auto save) would go through, or the scale is simply empty. Priority, first wins:
-  // NO_SIGNAL, BLANK, NO_CLOCK, then a load still on since the last save or boot (ALREADY when
-  // it is the saved load, else NEED_ZERO), FULL, BELOW_MIN, OUT_OF_LIMITS, and NOT_STABLE only
-  // after WSOFT_MOVING_NOTICE_MS of movement with a load on. WRITER whenever the board is a Writer.
+  // Auto save) would go through, or the scale is simply empty (in lift-off mode also for a light
+  // load outside every size that is not a bag: Auto save never saves it, a tap still needs the
+  // second tap). Priority, first wins:
+  // NO_SIGNAL, BLANK, ALARM, NO_CLOCK, then a load still on since the last save or boot (ALREADY
+  // when it is the saved load, else NEED_ZERO; in lift-off mode also NEED_ZERO for a load that is
+  // not a bag while a bag waits: the bag came off, a scoop stayed on), NEED_PACKER / NO_BAGS, FULL,
+  // BELOW_MIN, LIFT (lift-off mode: the pending load is inside a size and is the load on the scale
+  // now), OUT_OF_LIMITS (in lift-off mode only for a bag: a load that is not a bag never counts by
+  // itself, so it gets no OUT_OF_LIMITS notice), and NOT_STABLE only after WSOFT_MOVING_NOTICE_MS of movement with a load
+  // on. WRITER whenever the board is a Writer.
   WsoftSaveResult waiting() const { return waiting_; }
   // Seconds until auto save saves the load on the scale, rounded up (3, 2, 1 with the default
   // wait). 0 when auto save is off, nothing is to be saved, or something stops the save.
+  // Lift-off mode: seconds until the load becomes the pending load (LOW and HIGH too); 0 for a load
+  // that is not a bag, and once it is the pending load.
   int countdown() const { return countdown_; }
   // How long a new load must stand still before auto save saves it (the countdown counts it
   // down). WSOFT_AUTO_SAVE_MS until set, so a board that never sets it is unchanged; clamped to
@@ -146,6 +168,37 @@ class WsoftWeighingSaver {
   const TradeWeight &last() const { return last_; }
   // The last SAVED weighing was outside the Hi-Lo limits and saved by the operator's second tap.
   bool last_overridden() const { return last_overridden_; }
+
+  // Lift-off mode (Hub ADR 0013: auto pack mode on a W-Soft board). Off by default, so a board that
+  // never turns it on is unchanged. On, a load that auto save would save (a new load, a bag, a
+  // Hi-Lo state, still for auto_save_ms(), nothing blocking a save, room in the queue) is not
+  // saved: it becomes the pending load, LOW and HIGH too (a miss). update() saves it on the next
+  // live, fresh reading of 0 or less (the load came off): its own value, decimals, unit and the
+  // unix time it qualified, whatever holds the scale then (all that was checked when it qualified).
+  // One qualification per still period; a load that moves and stands still again replaces it (the
+  // last steady weight wins). Inside one still period a pending PASS stays the pack (as today's auto
+  // save saved it then), and a pending LOW or HIGH is judged again when the Hi-Lo state passed in
+  // changes (a top-up inside the RS485 stable range, new Hub limits): the reading then replaces it at
+  // once, as today's auto save saved the moment a load turned PASS. A still period that restarts
+  // where the pending weight was (its first reading within the stable range of the pending weight (a lost poll, a signal
+  // gap) is still the pending load's: same weight, time and stamp. (Measured from the still
+  // period's first reading, so one noisy reading near the pending weight never ties a load that
+  // moved and settled elsewhere to it.) In the pending load's own still period, no hold or alarm drops it, not even one that stops a new verdict from replacing it: it is
+  // saved as it counted. A newer still weight (outside that range) that cannot be saved (anything
+  // but "not steady yet" blocks it, or the queue is full) drops it: no older weight stands in for
+  // it. Also dropped: lift-off turned off, a Writer, and a tap that saves (taps save as before; a
+  // tap on a load that is not a bag while a load waits is refused, NEED_ZERO). A full queue at
+  // lift-off loses it (FULL); that is a guard only: a load waits only while the queue has room, and
+  // only a save adds to the queue.
+  void set_lift_off(bool on);
+  bool lift_off() const { return lift_off_; }
+  // A load waits to come off.
+  bool has_pending() const { return has_pending_; }
+  // Moves on each time a load becomes the pending load: the caller keeps what the save needs from
+  // that reading (its stamp, tare, packer) and uses it when update() saves that load.
+  uint32_t pending_gen() const { return pending_gen_; }
+  // The last SAVED weighing was the pending load, saved as it came off.
+  bool last_lift_off() const { return last_lift_off_; }
 
  private:
   uint32_t next_seq_;
@@ -165,6 +218,14 @@ class WsoftWeighingSaver {
   bool last_overridden_ = false;
   uint32_t auto_save_ms_ = WSOFT_AUTO_SAVE_MS;
   TradeWeight last_;
+  // Lift-off mode (Hub ADR 0013).
+  bool lift_off_ = false;
+  bool has_pending_ = false;    // a load waits to come off ...
+  TradeWeight pending_;         // ... with this value, decimals, unit and time (seq given at the save)
+  WsoftHiloState pending_state_ = WSOFT_HILO_NONE;
+  uint32_t pending_since_ = 0;  // the still period it qualified in (unchanged_since_ then)
+  uint32_t pending_gen_ = 0;
+  bool last_lift_off_ = false;
 };
 
 // Short words for the screen and the web page (at most 16 chars: they fit the SAVE button).
@@ -202,3 +263,8 @@ bool wsoft_save_notice(WsoftSaveResult result, WsoftSaveNotice *out);
 // Same as wsoft_save_notice, formatting WSOFT_SAVE_NO_BAGS as "NO <UNIT> LEFT" uppercased
 // (defaulting to "BAGS" when unit_label is null or empty).
 bool wsoft_save_notice_unit(WsoftSaveResult result, const char *unit_label, WsoftSaveNotice *out);
+// Same as wsoft_save_notice_unit, for a board that may be in lift-off mode (Hub ADR 0013: auto pack
+// mode). With lift_off true, OUT_OF_LIMITS says "Fix it or it counts as a miss" instead of the
+// second-tap hint: there a bag outside every size is saved as a miss when it comes off, and two taps
+// would save it as a pack. Every other notice, and lift_off false, is exactly wsoft_save_notice_unit.
+bool wsoft_save_notice_lift(WsoftSaveResult result, const char *unit_label, bool lift_off, WsoftSaveNotice *out);

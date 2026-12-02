@@ -95,11 +95,12 @@ static void bar(const WsoftUiInput &in, WsoftUiModel *m) {
 }
 
 // The band above the weight: a red save notice first (nothing saves until the person acts),
-// then the Wi-Fi alert, then a yellow notice. "All is well" notices never take the band.
+// then the Wi-Fi alert, then a yellow notice. "All is well" notices never take the band. In auto
+// pack mode a bag outside every size is saved as a miss when it comes off: the band says so.
 static void slot(const WsoftUiInput &in, WsoftUiModel *m) {
   WsoftSaveNotice notice;
   const char *unit_label = in.packer_on && in.pack_unit[0] ? in.pack_unit : "bags";
-  bool on = wsoft_save_notice_unit(in.waiting, unit_label, &notice) && notice.level != WSOFT_NOTICE_INFO;
+  bool on = wsoft_save_notice_lift(in.waiting, unit_label, in.lift_off, &notice) && notice.level != WSOFT_NOTICE_INFO;
   if (on && notice.level == WSOFT_NOTICE_STOP) m->slot = WSOFT_UI_SLOT_STOP;
   else if (in.wifi_alert) m->slot = WSOFT_UI_SLOT_WIFI;
   else if (on) m->slot = WSOFT_UI_SLOT_WAIT;
@@ -229,8 +230,12 @@ static void save(const WsoftUiInput &in, WsoftUiModel *m) {
   } else if (in.waiting == WSOFT_SAVE_ALREADY) {
     put(m->save_line, "TAKE LOAD OFF");
     m->save_look = WSOFT_UI_LOOK_BTN;
+  } else if (in.waiting == WSOFT_SAVE_LIFT) {
+    // Auto pack mode (Hub ADR 0013): the bag on the scale counted, and saves as it comes off.
+    put(m->save_line, "LIFT TO SAVE");
+    m->save_look = WSOFT_UI_LOOK_BTN;
   } else if (!in.writer && in.auto_save && in.countdown > 0) {
-    snprintf(m->save_line, sizeof m->save_line, "SAVING IN %d", countdown_digit(in));
+    snprintf(m->save_line, sizeof m->save_line, in.lift_off ? "READY IN %d" : "SAVING IN %d", countdown_digit(in));
   } else if (!in.writer && in.pending > 0) {
     snprintf(m->save_line, sizeof m->save_line, "%u TO SEND", (unsigned)in.pending);
   } else {
@@ -295,11 +300,15 @@ static void hint(const WsoftUiInput &in, WsoftUiModel *m) {
   } else if (m->zone == WSOFT_UI_ZONE_HIGH) {
     put(m->hint, "REMOVE PRODUCT");
   } else if (m->zone == WSOFT_UI_ZONE_OK) {
-    bool done = in.recent == WSOFT_SAVE_SAVED || in.waiting == WSOFT_SAVE_ALREADY;
+    // Auto pack mode saves a bag as it comes off (Hub ADR 0013): a load on the scale just after
+    // that SAVED is the next bag, not the saved one (a tap's save still says ALREADY).
+    bool done = (in.recent == WSOFT_SAVE_SAVED && !in.lift_off) || in.waiting == WSOFT_SAVE_ALREADY;
     bool saving = !done && !in.writer && in.auto_save && in.waiting == WSOFT_SAVE_NONE;
-    put(m->hint, done ? "TAKE IT OFF" : saving ? "HOLD STILL" : in.waiting == WSOFT_SAVE_NONE ? "TAP SAVE" : "");
+    bool lift = !done && in.waiting == WSOFT_SAVE_LIFT;  // Hub ADR 0013: it saves as it comes off
+    put(m->hint, done ? "TAKE IT OFF" : lift ? "LIFT IT OFF" : saving ? "HOLD STILL" : in.waiting == WSOFT_SAVE_NONE ? "TAP SAVE" : "");
     if (saving && in.countdown > 0) snprintf(m->hint, sizeof m->hint, "IN %d", countdown_digit(in));
-    if (m->style != WSOFT_UI_STYLE_CLASSIC) put(m->word, done ? "DONE" : saving ? "SAVING" : "GOOD");
+    // Auto pack mode never saves while the bag is on: the count is until it is ready to lift.
+    if (m->style != WSOFT_UI_STYLE_CLASSIC) put(m->word, done ? "DONE" : saving ? (in.lift_off ? "READY" : "SAVING") : "GOOD");
   }
 }
 

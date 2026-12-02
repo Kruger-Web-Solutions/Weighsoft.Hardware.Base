@@ -1039,7 +1039,15 @@ static void process_packer_auth() {
     portEXIT_CRITICAL(&auth_lock);
 
     if (so_code[0] != 0) {
-      if (run_packer_auth_http(so_code, nullptr, "sign_out", &reply)) {
+      // Signed in here again since this sign-out was queued (the PIN checked on this board; its
+      // hub_cancel_sign_out() comes only after the flash write): dropped, not sent, so the Hub never
+      // signs out a packer who is signed in here now. Checked under the packers lock right before
+      // the request. A sign-in after this check still loses to the request on its way (see
+      // hub_cancel_sign_out). A newer copy of it (a sign-out again) has another sequence number and
+      // is checked when its turn comes.
+      bool here_again = packers_signed_in_here(so_code);
+      if (here_again) WSOFT_LOG.printf("PACKERS %s signed in here again: their sign-out is not sent\n", so_code);
+      if (here_again || run_packer_auth_http(so_code, nullptr, "sign_out", &reply)) {
         portENTER_CRITICAL(&auth_lock);
         if (sign_out_count > 0 && sign_out_queue[0].seq == so_seq) {
           for (size_t i = 1; i < sign_out_count; i++) sign_out_queue[i - 1] = sign_out_queue[i];
