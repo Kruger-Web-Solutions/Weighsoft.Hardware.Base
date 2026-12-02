@@ -16,7 +16,11 @@ static const size_t PACKING_JSON_SIZE = 2048;
 namespace {
 
 void sendError(AsyncWebServerRequest* request, int code, const char* error, const char* message) {
-  AsyncJsonResponse* response = new AsyncJsonResponse(false, 256);
+  AsyncJsonResponse* response = new (std::nothrow) AsyncJsonResponse(false, 256);
+  if (response == nullptr) {  // no memory even for the words: the status alone
+    request->send(code);
+    return;
+  }
   JsonObject root = response->getRoot().to<JsonObject>();
   root["error"] = error;
   root["message"] = message;
@@ -25,8 +29,9 @@ void sendError(AsyncWebServerRequest* request, int code, const char* error, cons
   request->send(response);
 }
 
-// ArduinoJson keeps a const char* as a pointer but copies a char*. The info the texts come from is
-// freed before the answer is sent, so every text goes in as a char* (copied).
+// ArduinoJson 6 (platformio.ini pins >=6.0.0,<7.0.0) keeps a const char* as a pointer but copies a
+// char*. The info the texts come from is freed before the answer is sent, so every text goes in as
+// a char* (copied).
 char* copied(const char* text) { return const_cast<char*>(text); }
 
 void sendPacking(AsyncWebServerRequest* request) {
@@ -40,8 +45,14 @@ void sendPacking(AsyncWebServerRequest* request) {
   PackingInfo& info = *info_p;
   packing_info(&info);
 
-  AsyncJsonResponse* response = new AsyncJsonResponse(false, PACKING_JSON_SIZE);
-  JsonObject root = response->getRoot().to<JsonObject>();
+  // The answer and its 2 KB document: no memory for either is a 503 too, never an empty 200.
+  AsyncJsonResponse* response = new (std::nothrow) AsyncJsonResponse(false, PACKING_JSON_SIZE);
+  JsonObject root = response != nullptr ? response->getRoot().to<JsonObject>() : JsonObject();
+  if (root.isNull()) {
+    delete response;
+    sendError(request, 503, "NO_MEMORY", "The board is short of memory. Try again in a moment.");
+    return;
+  }
   root["active"] = info.active;
   root["auto"] = info.cfg.auto_on;
   root["steady_s"] = (unsigned)info.cfg.steady_s;

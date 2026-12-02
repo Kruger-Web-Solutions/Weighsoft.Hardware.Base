@@ -71,6 +71,12 @@ bool wsoft_packing_valid(const WsoftPackingConfig &cfg);
 // Auto pack mode: auto_on && count > 0.
 bool wsoft_packing_active(const WsoftPackingConfig &cfg);
 
+// Pack sizes kept in flash belong to the pairing that fetched them: the board stores that
+// pairing's key id with them, and at boot uses them only when it is the key id the board is
+// paired with now. True only when both are set and equal: nothing stored (an older copy) or no
+// pairing is never a match.
+bool wsoft_packing_same_pairing(const char *stored_key_id, const char *key_id);
+
 // The steady time as the auto-save wait: steady_s clamped to 1..9, times 1000.
 uint32_t wsoft_packing_steady_ms(const WsoftPackingConfig &cfg);
 

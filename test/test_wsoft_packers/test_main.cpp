@@ -332,8 +332,31 @@ void test_effective_packer_is_the_strip_packer_else_the_assigned_one() {
   TEST_ASSERT_TRUE(strip.sign_in("P002", 1000));
   TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, "P001"));
   TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, nullptr));
-  strip.clear_active();  // signed in, but nobody active: the assigned packer again
+  // Signed in on the screen, but nobody selected (after a restart the strip is refilled that way):
+  // nobody, so the save asks for a tap, as before. The Hub's packer does not take their packs.
+  strip.clear_active();
+  TEST_ASSERT_EQUAL_STRING("", wsoft_packer_effective_code(strip, "P001"));
+  // Everyone signed out: the Hub's packer again.
+  TEST_ASSERT_TRUE(strip.sign_out("P002"));
+  TEST_ASSERT_EQUAL(0, (int)strip.count());
   TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(strip, "P001"));
+}
+
+// The restart case end to end: the roster says P002 is signed in here, so the strip is refilled
+// with nobody selected. With the Hub's packer P001 set (5 bags), the save still waits for a tap.
+void test_signed_in_packers_come_first_after_a_restart() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  roster.packers[1].remaining = 3;
+  roster.packers[1].signed_in_here = true;
+  WsoftPackerStrip strip;
+  strip.sync_roster(roster, 1000);
+  TEST_ASSERT_EQUAL(1, (int)strip.count());
+  TEST_ASSERT_EQUAL_STRING("", strip.active());
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NEED_PACKER, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_TRUE(strip.select_code("P002", 2000));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P001"));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(strip, "P001"));
 }
 
 // A screenless scale in auto pack mode with bag tracking on: the assigned packer's bags are counted
@@ -531,6 +554,7 @@ int main(int, char **) {
   RUN_TEST(test_hard_stop_count_rules_and_void_credit);
   RUN_TEST(test_save_hold_falls_back_to_the_hub_assigned_packer);
   RUN_TEST(test_effective_packer_is_the_strip_packer_else_the_assigned_one);
+  RUN_TEST(test_signed_in_packers_come_first_after_a_restart);
   RUN_TEST(test_assigned_packer_counts_bags_and_stops_at_zero);
   RUN_TEST(test_floor_manager_issue_and_handin);
   RUN_TEST(test_weighing_json_unchanged_when_packer_fields_null_or_empty);

@@ -13,6 +13,7 @@
 #include <type_traits>
 
 #include "wsoft_hub_commands.h"
+#include "wsoft_json_reader.h"
 #include "wsoft_packing.h"
 #include "wsoft_sha256.h"
 #include "wsoft_weighing.h"
@@ -269,6 +270,100 @@ void test_packer_name_with_bytes_above_0x7e_still_gives_a_weighing() {
   char out[1024];
   TEST_ASSERT_TRUE(wsoft_weighing_json(a_weighing(), meta, out, sizeof out));
   TEST_ASSERT_TRUE(strstr(out, ",\"packer_name\":\"Zo\xC3\xAB M\x7Fller\"}") != nullptr);
+}
+
+// Valid UTF-8 (no check for overlong forms; enough to see a character cut in half).
+static bool utf8_ok(const char *s) {
+  const unsigned char *p = (const unsigned char *)s;
+  while (*p) {
+    int more = *p < 0x80 ? 0 : (*p & 0xE0) == 0xC0 ? 1 : (*p & 0xF0) == 0xE0 ? 2 : (*p & 0xF8) == 0xF0 ? 3 : -1;
+    if (more < 0) return false;
+    p++;
+    for (int i = 0; i < more; i++, p++) {
+      if ((*p & 0xC0) != 0x80) return false;  // also stops at the end of the text
+    }
+  }
+  return true;
+}
+
+// The reader keeps at most cap - 1 bytes of a string. A cut string ends in '~', put where the last
+// character that reached the end of the room started, whole or not: never half a character.
+void test_a_cut_never_splits_a_utf8_character() {
+  struct Case {
+    const char *json;
+    size_t cap;
+    const char *kept;
+  };
+  const Case cases[] = {
+      {"\"abcdef\"", 4, "ab~"},                                  // plain ASCII: as before
+      {"\"ab\xC3\xA9xyz\"", 6, "ab\xC3\xA9~"},                   // e-acute whole, then the '~'
+      {"\"ab\xC3\xA9xyz\"", 5, "ab~"},                           // e-acute at the end of the room
+      {"\"ab\xC3\xA9xyz\"", 4, "ab~"},                           // e-acute cut after its first byte
+      {"\"a\xE2\x82\xAC\xE2\x82\xAC\"", 7, "a\xE2\x82\xAC~"},  // euro: 2nd cut after 2 bytes
+      {"\"a\xE2\x82\xAC\xE2\x82\xAC\"", 6, "a\xE2\x82\xAC~"},  // 2nd cut after 1 byte
+      {"\"a\xE2\x82\xAC\xE2\x82\xAC\"", 5, "a~"},              // 1st whole at the end of the room
+      {"\"a\xF0\x9F\x98\x80" "b\"", 6, "a~"},                   // a 4-byte character
+      {"\"\xE2\x82\xAC\xE2\x82\xAC\"", 3, "~"},                 // nothing whole fits
+      {"\"a\xC3\xA9\"", 4, "a\xC3\xA9"},                         // fits exactly: not cut
+  };
+  for (const Case &c : cases) {
+    char out[16];
+    memset(out, 'X', sizeof out);
+    WsoftJsonReader r{c.json, c.json + strlen(c.json)};
+    TEST_ASSERT_TRUE(r.string(out, c.cap));
+    TEST_ASSERT_EQUAL_STRING(c.kept, out);
+    TEST_ASSERT_TRUE(utf8_ok(out));
+    TEST_ASSERT_TRUE(r.p == r.end);  // the whole string was read, whatever was kept
+  }
+}
+
+// A long packer name in raw UTF-8 (JSON.stringify sends e-acute as 2 bytes, the euro sign as 3) is
+// cut to 48 bytes and stays valid UTF-8, so the weighings it goes into stay valid JSON text.
+void test_a_long_packer_name_is_cut_on_a_whole_character() {
+  struct Case {
+    const char *piece;
+    int times;
+    const char *lead;
+    size_t kept_bytes;
+  };
+  const Case cases[] = {
+      {"\xC3\xA9", 30, "", 47},       // 60 bytes: 23 whole e-acutes and the '~'
+      {"\xE2\x82\xAC", 20, "", 46},   // 60 bytes: 15 euros and the '~'
+      {"\xE2\x82\xAC", 20, "a", 47},  // 61 bytes: the 16th euro cut in half goes
+  };
+  for (const Case &c : cases) {
+    char name[128] = "";
+    strcat(name, c.lead);
+    for (int i = 0; i < c.times; i++) strcat(name, c.piece);
+    char body[256];
+    snprintf(body, sizeof body, HEAD "\"sizes\":[],\"packer\":{\"code\":\"P001\",\"name\":\"%s\"}}", name);
+    WsoftPackingConfig cfg;
+    TEST_ASSERT_TRUE(parse(body, &cfg));
+    TEST_ASSERT_EQUAL((int)c.kept_bytes, (int)strlen(cfg.packer_name));
+    TEST_ASSERT_EQUAL('~', cfg.packer_name[c.kept_bytes - 1]);
+    TEST_ASSERT_EQUAL(0, strncmp(cfg.packer_name, name, c.kept_bytes - 1));
+    TEST_ASSERT_TRUE(utf8_ok(cfg.packer_name));
+    TEST_ASSERT_TRUE(wsoft_packing_valid(cfg));
+    WsoftWeighingMeta meta = META;
+    meta.packer_id = cfg.packer_code;
+    meta.packer_name = cfg.packer_name;
+    char out[1024];
+    TEST_ASSERT_TRUE(wsoft_weighing_json(a_weighing(), meta, out, sizeof out));
+    TEST_ASSERT_TRUE(utf8_ok(out));
+  }
+}
+
+// Pack sizes in flash are used only with the pairing that fetched them (packing_bind_pairing at
+// boot), so a board moved to another Hub, or left with none, never starts with the old Hub's sizes.
+void test_stored_sizes_belong_to_their_pairing() {
+  TEST_ASSERT_TRUE(wsoft_packing_same_pairing("k-packing-fixture", KEY_ID));
+  TEST_ASSERT_FALSE(wsoft_packing_same_pairing("k-old-hub", KEY_ID));  // paired again, another key
+  TEST_ASSERT_FALSE(wsoft_packing_same_pairing(KEY_ID, ""));           // not paired any more
+  TEST_ASSERT_FALSE(wsoft_packing_same_pairing("", KEY_ID));           // a copy stored with no key id
+  TEST_ASSERT_FALSE(wsoft_packing_same_pairing("", ""));
+  TEST_ASSERT_FALSE(wsoft_packing_same_pairing(nullptr, KEY_ID));
+  TEST_ASSERT_FALSE(wsoft_packing_same_pairing(KEY_ID, nullptr));
+  TEST_ASSERT_FALSE(wsoft_packing_same_pairing("K-PACKING-FIXTURE", KEY_ID));  // exact, not a code
 }
 
 void test_parse_is_strict_and_leaves_the_old_config_alone() {
@@ -824,6 +919,9 @@ int main(int, char **) {
   RUN_TEST(test_long_names_are_cut_not_refused);
   RUN_TEST(test_packer_name_is_made_safe_for_the_weighing);
   RUN_TEST(test_packer_name_with_bytes_above_0x7e_still_gives_a_weighing);
+  RUN_TEST(test_a_cut_never_splits_a_utf8_character);
+  RUN_TEST(test_a_long_packer_name_is_cut_on_a_whole_character);
+  RUN_TEST(test_stored_sizes_belong_to_their_pairing);
   RUN_TEST(test_parse_is_strict_and_leaves_the_old_config_alone);
   RUN_TEST(test_pick_at_every_edge_kg_with_3_decimals);
   RUN_TEST(test_pick_at_every_edge_kg_with_2_decimals);

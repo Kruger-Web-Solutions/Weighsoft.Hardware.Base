@@ -73,6 +73,10 @@ static const uint32_t WSOFT_AUTO_SAVE_MS = 3000;
 // pack sizes, 1 to 9 s; the screen's countdown shows at most 9).
 static const uint32_t WSOFT_AUTO_SAVE_MIN_MS = 1000;
 static const uint32_t WSOFT_AUTO_SAVE_MAX_MS = 9000;
+// The auto-save wait the board sets for each reading (weighings_update): the Hub's steady time in
+// auto pack mode, else WSOFT_AUTO_SAVE_MS, so every board that never uses pack sizes is unchanged.
+// pack = auto pack mode with a size picked for this reading.
+uint32_t wsoft_auto_save_wait_ms(bool pack, uint32_t steady_ms);
 // A moving weight is normal while a load goes on. Only after this long does the big notice
 // say "weight is moving" (Rhyno, 9 Nov 2026: the real reason must be big and obvious).
 static const uint32_t WSOFT_MOVING_NOTICE_MS = 3000;

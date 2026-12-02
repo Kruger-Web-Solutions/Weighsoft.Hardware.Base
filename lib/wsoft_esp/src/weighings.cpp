@@ -325,8 +325,13 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
   bool tapped = requests != save_answered;
   portEXIT_CRITICAL(&lock);
 
+  // The packer the save guard judged is the one stamped on the weighing below, even if the Hub or
+  // the strip changes the packer in between (the Hub task and the web task run apart from this one).
+  char judged[WSOFT_PACKER_CODE_MAX + 1] = "";
+  bool guarded = false;
   if (hold != WSOFT_SAVE_WRITER && hold != WSOFT_SAVE_BLANK && packers_required()) {
-    WsoftSaveResult pack_hold = packers_save_hold();
+    WsoftSaveResult pack_hold = packers_save_hold(judged, sizeof judged);
+    guarded = true;
     if (pack_hold != WSOFT_SAVE_NONE) hold = pack_hold;
   }
 
@@ -354,7 +359,7 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
   TradeWeight saved;
   // Auto pack mode: the weight must stand still for the Hub's steady time. Otherwise the board's
   // own wait (WSOFT_AUTO_SAVE_MS), exactly as before.
-  saver.set_auto_save_ms(pack ? steady_ms : WSOFT_AUTO_SAVE_MS);
+  saver.set_auto_save_ms(wsoft_auto_save_wait_ms(pack, steady_ms));
   WsoftSaveResult result = saver.update(r, automatic, tapped, full, &saved, hold, state);
   WsoftHiloStamp hilo;
   if (result == WSOFT_SAVE_SAVED && product != nullptr) {
@@ -373,9 +378,10 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     char packer_name[WSOFT_PACKER_NAME_MAX + 1] = "";
     char bag_batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
     if (packers_required()) {
-      // The strip's active packer, else the one the Hub set for this scale (packers.cpp).
-      packers_active_meta(packer_code, sizeof packer_code, packer_name, sizeof packer_name, bag_batch_id,
-                          sizeof bag_batch_id);
+      // The packer the guard judged above: the strip's active packer, else the one the Hub set for
+      // this scale (packers.cpp). Not judged (bag tracking came on in between): the one now.
+      packers_active_meta(guarded ? judged : nullptr, packer_code, sizeof packer_code, packer_name,
+                          sizeof packer_name, bag_batch_id, sizeof bag_batch_id);
       packers_on_saved(packer_code, &hilo);
     } else {
       // No bag tracking: the packer the Hub set for this scale (Hub ADR 0012), code and name, no

@@ -309,6 +309,27 @@ void test_auto_save_wait_follows_the_latest_setting() {
   TEST_ASSERT_EQUAL(1, b.feed(3120, 1, true));   // 3 s
 }
 
+// weighings_update() sets the saver's wait from wsoft_auto_save_wait_ms on every reading: the
+// Hub's steady time only in auto pack mode, the board's own 3 s otherwise (a steady time handed in
+// then counts for nothing).
+void test_the_wait_is_the_steady_time_only_in_auto_pack_mode() {
+  TEST_ASSERT_EQUAL_UINT32(9000, wsoft_auto_save_wait_ms(true, 9000));
+  TEST_ASSERT_EQUAL_UINT32(1000, wsoft_auto_save_wait_ms(true, 1000));
+  TEST_ASSERT_EQUAL_UINT32(WSOFT_AUTO_SAVE_MS, wsoft_auto_save_wait_ms(false, 9000));
+  TEST_ASSERT_EQUAL_UINT32(WSOFT_AUTO_SAVE_MS, wsoft_auto_save_wait_ms(false, 1000));
+  // On a saver, as weighings_update() sets it.
+  Bench off;
+  off.saver.set_auto_save_ms(wsoft_auto_save_wait_ms(false, 9000));
+  off.feed(0, 4, true);
+  TEST_ASSERT_EQUAL(0, off.feed(1002, 1, true));
+  TEST_ASSERT_EQUAL(3, off.saver.countdown());
+  Bench pack;
+  pack.saver.set_auto_save_ms(wsoft_auto_save_wait_ms(true, 9000));
+  pack.feed(0, 4, true);
+  TEST_ASSERT_EQUAL(0, pack.feed(1002, 1, true));
+  TEST_ASSERT_EQUAL(9, pack.saver.countdown());
+}
+
 // Rhyno, 8 Nov 2026: no second weighing (auto save or tap) until the scale went back to 0.
 void test_a_second_weighing_needs_the_scale_back_at_zero() {
   Bench b;
@@ -655,6 +676,7 @@ int main(int, char **) {
   RUN_TEST(test_auto_save_after_a_one_second_steady_time);
   RUN_TEST(test_auto_save_after_a_nine_second_steady_time);
   RUN_TEST(test_auto_save_wait_follows_the_latest_setting);
+  RUN_TEST(test_the_wait_is_the_steady_time_only_in_auto_pack_mode);
   RUN_TEST(test_a_second_weighing_needs_the_scale_back_at_zero);
   RUN_TEST(test_after_boot_the_scale_must_show_zero_first);
   RUN_TEST(test_auto_save_off_saves_nothing_by_itself);

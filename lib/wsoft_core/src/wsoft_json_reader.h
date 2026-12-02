@@ -34,7 +34,9 @@ struct WsoftJsonReader {
     return -1;
   }
 
-  // A JSON string, cut to cap - 1 bytes; a cut string ends in '~'. A \u escape above 0x7f
+  // A JSON string, cut to cap - 1 bytes; a cut string ends in '~', put where the last UTF-8
+  // character that reached the end of the room started, so a cut never leaves half a character
+  // (the text stays valid UTF-8, also inside a weighing). A \u escape above 0x7f
   // becomes 0x7f, so later checks still see that it was not plain ASCII. \u0000 is refused:
   // it would end the text early and hide the rest.
   bool string(char *out, size_t cap) {
@@ -76,7 +78,14 @@ struct WsoftJsonReader {
     }
     if (p >= end) return false;
     p++;  // closing quote
-    if (cut && n > 0) out[n - 1] = '~';
+    if (cut && n > 0) {
+      // Back over UTF-8 continuation bytes (10xxxxxx) to the first byte of the last character:
+      // whole or not, it makes room for the '~'.
+      size_t at = n - 1;
+      while (at > 0 && ((unsigned char)out[at] & 0xC0) == 0x80) at--;
+      out[at] = '~';
+      n = at + 1;
+    }
     out[n] = 0;
     return true;
   }

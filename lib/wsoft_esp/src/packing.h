@@ -13,7 +13,9 @@
 // and after a restart nothing saves until the clock is set again (NO_CLOCK): by internet time
 // (NTP), by the Hub's Date header, or by hand on the board's web page (only with NTP off). So a
 // restart while both the Hub and the internet are away stops saving.
-// A pairing change or USB HUB CLEAR forgets the pack sizes and the packer (packing_forget).
+// A pairing change or USB HUB CLEAR forgets the pack sizes and the packer (packing_forget). Flash
+// keeps them with the key id of the pairing that fetched them, and a boot with another pairing (or
+// none) does not use them (packing_bind_pairing), also when that clear failed.
 //
 // Auto pack mode = auto on and at least one size. Then, for each reading, the screen task asks
 // packing_pick() for the size whose limits hold the net weight (else the nearest one, LOW or HIGH),
@@ -31,6 +33,12 @@
 // to packers.cpp). Makes the live state on the heap (once); packing_begin() calls it too.
 void packing_alloc();
 void packing_begin();
+// Once, at boot, right after the pairing is read and before the Hub task starts (hub_begin): the
+// key id of the pairing the board runs with ("" or null = not paired). Pack sizes in flash from
+// another pairing, or with no key id, are cleared from RAM and flash (a failed flash clear is
+// tried again at the next boot); the packer goes too. Each write stores the key id the Hub's
+// answer was signed for (packing_take).
+void packing_bind_pairing(const char *key_id);
 
 // Hub task: time for a pull. Due at boot (once the Hub is online), 60 s after a good pull, 15 s
 // after a failed one, and 10 min after a 401, 403 or 404 (a Hub without pack sizes: an older Hub
@@ -38,9 +46,11 @@ void packing_begin();
 bool packing_pull_due();
 // Hub task: the P1 request body for this pull ("{}").
 bool packing_request(char *out, size_t size);
-// Hub task: a pull answered and checked out. Keeps it (flash only when it changed), keeps the
-// per-size counts of sizes that stay, and hands the packer to packers.cpp.
-void packing_take(const WsoftPackingConfig &fresh);
+// Hub task: a pull answered and checked out. Keeps it (flash only when it changed, or when the
+// last write failed), keeps the per-size counts of sizes that stay, and hands the packer to
+// packers.cpp. key_id: the pairing key id the answer was signed for, stored with the sizes (USB
+// HUB PAIR switches the pairing before HUB SAVE and the restart, so it is not always the boot one).
+void packing_take(const WsoftPackingConfig &fresh, const char *key_id);
 // Hub task: a pull failed. status = the HTTP status of the answer (<= 0: no answer; 200: an
 // answer that did not check out). 401, 403 and 404 wait 10 min and are logged once each time.
 void packing_failed(int status);

@@ -29,14 +29,17 @@ void packers_set_assigned(const char *code);
 
 // Save guard for weighings_update(): returns WSOFT_SAVE_NONE whenever !packers_required()
 // or the active packer has remaining > 0; otherwise WSOFT_SAVE_NEED_PACKER / WSOFT_SAVE_NO_BAGS.
-WsoftSaveResult packers_save_hold();
+// packer_out (may be null) gets the packer it judged ("" for nobody), read under the same lock,
+// for packers_active_meta(): the weighing then carries the packer the guard let through.
+WsoftSaveResult packers_save_hold(char *packer_out = nullptr, size_t packer_size = 0);
 
-// Copies the active packer's code, name, and open batch_id when packers_required() and an
-// active packer is selected on the strip (else the Hub-assigned packer, when it is in the roster).
+// Copies a packer's code, name, and open batch_id when packers_required() and that packer is in
+// the roster. packer: the one packers_save_hold() judged; null = the active packer now (the one
+// selected on the strip, else the Hub-assigned packer).
 // The name comes out safe to put in a weighing (wsoft_make_weighing_safe: ", \ and control
 // characters become ', / and a space), so a name with them never makes a weighing unsendable.
-bool packers_active_meta(char *code, size_t code_size, char *name, size_t name_size, char *batch_id,
-                         size_t batch_size);
+bool packers_active_meta(const char *packer, char *code, size_t code_size, char *name, size_t name_size,
+                         char *batch_id, size_t batch_size);
 
 // Updates remaining count after a saved weighing or void, and refreshes strip activity.
 void packers_on_saved(const char *packer_code, const WsoftHiloStamp *hilo);

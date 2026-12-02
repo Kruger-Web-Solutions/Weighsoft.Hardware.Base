@@ -190,20 +190,22 @@ void packers_set_assigned(const char *code) {
   if (changed) WSOFT_LOG.printf("PACKERS packer set by the Hub for this scale: %s\n", next[0] ? next : "nobody");
 }
 
-WsoftSaveResult packers_save_hold() {
+WsoftSaveResult packers_save_hold(char *packer_out, size_t packer_size) {
   portENTER_CRITICAL(&lock);
   WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip, assigned);
+  if (packer_out != nullptr && packer_size > 0) strlcpy(packer_out, wsoft_packer_effective_code(strip, assigned), packer_size);
   portEXIT_CRITICAL(&lock);
   return hold;
 }
 
-bool packers_active_meta(char *code, size_t code_size, char *name, size_t name_size, char *batch_id,
-                         size_t batch_size) {
+bool packers_active_meta(const char *packer, char *code, size_t code_size, char *name, size_t name_size,
+                         char *batch_id, size_t batch_size) {
   portENTER_CRITICAL(&lock);
   bool ok = false;
-  // The strip's active packer, else the one the Hub set for this scale: the same choice as the
-  // save guard above (wsoft_packer_effective_code; with nobody set, the strip's as before).
-  const char *active = wsoft_packer_effective_code(strip, assigned);
+  // The packer the save guard judged. Else the strip's active packer, else the one the Hub set for
+  // this scale: the guard's own choice (wsoft_packer_effective_code; with nobody set, the strip's
+  // as before).
+  const char *active = packer != nullptr ? packer : wsoft_packer_effective_code(strip, assigned);
   if (roster.require_packer_bags && active[0] != 0) {
     const WsoftPackerEntry *p = wsoft_packer_find(roster, active);
     if (p != nullptr) {
@@ -614,9 +616,10 @@ void packers_ui_snapshot(bool *required_out, char *unit_out, size_t unit_size, W
   // The strip marks only its own active packer: that mark is what offers SIGN OUT (the model's
   // has_active_packer), and SIGN OUT acts on the strip's packer only.
   const char *strip_active = strip.active();
-  // The picker marks the packer saves count for: the strip's, else the one the Hub set for this
-  // scale (the same choice as the save guard and the stamp), so "NO BAGS LEFT" -> picker shows
-  // whose bags ran out. Only what is shown changes: a tap still signs in exactly as before.
+  // The picker marks the packer saves count for: the strip's selected one, else (nobody signed in
+  // on the strip) the one the Hub set for this scale; the same choice as the save guard and the
+  // stamp. So "NO BAGS LEFT" -> picker marks whose bags ran out (on its page: 6 a page). Only what
+  // is shown changes: a tap still signs in exactly as before.
   const char *counts_for = wsoft_packer_effective_code(strip, assigned);
   if (strip_out != nullptr) {
     for (uint8_t i = 0; i < sc; i++) {

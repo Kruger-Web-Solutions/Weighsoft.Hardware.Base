@@ -554,8 +554,9 @@ static void keep_result(uint64_t id, WsoftSwitchError error) {
 // with this request's key id and nonce (contract B2 / C1). False for anything else; what is
 // logged names the pull (what). status_out (may be null): the HTTP status (<= 0: no answer), so
 // a caller can tell a Hub without the route (401, 403, 404) from a failed pull.
+// key_id_out (may be null): the pairing key id the answer was checked with, set only when it checked out.
 static bool pull_signed(const char *path, const char *request, const char *prefix, const char *what, String *reply,
-                        int *status_out = nullptr) {
+                        int *status_out = nullptr, char *key_id_out = nullptr, size_t key_id_size = 0) {
   if (status_out != nullptr) *status_out = 0;
   HubConfigSnapshot cfg;
   snap_config(&cfg);
@@ -604,6 +605,7 @@ static bool pull_signed(const char *path, const char *request, const char *prefi
     WSOFT_LOG.printf("HUB %s bad signature\n", what);
     return false;
   }
+  if (key_id_out != nullptr && key_id_size > 0) strlcpy(key_id_out, cfg.key_id, key_id_size);
   return true;
 }
 
@@ -693,7 +695,9 @@ static void pull_packing() {
   }
   String reply;
   int status = 0;
-  if (!pull_signed("/api/v1/ingest/packing", request, WSOFT_HUB_PACKING_PREFIX, "packing", &reply, &status)) {
+  char signed_for[WSOFT_HUB_ID_MAX] = "";  // the pairing key id this answer is for: stored with the sizes
+  if (!pull_signed("/api/v1/ingest/packing", request, WSOFT_HUB_PACKING_PREFIX, "packing", &reply, &status, signed_for,
+                   sizeof signed_for)) {
     packing_failed(status);
     return;
   }
@@ -711,7 +715,7 @@ static void pull_packing() {
   // The pairing changed while this pull was out: the answer is the old Hub's. Not kept, like the
   // command id (save_commands_applied). packing_take() refuses it too once packing_forget() ran.
   if (pairing_changed) return;
-  packing_take(*cfg_p);
+  packing_take(*cfg_p, signed_for);
 }
 
 // ---------- Packers & bag ledger sync (Hardware.Base, Hub ADR 0011, Sprint 2) ----------
@@ -1340,6 +1344,11 @@ bool hub_ota_busy() {
 void hub_begin() {
   config_mutex = xSemaphoreCreateMutex();
   load_config();
+#ifdef WSOFT_ON_BASE
+  // Pack sizes in flash are used only with the pairing that fetched them (packing.cpp); none here
+  // when the board is not paired. Before the Hub task starts, so no pull runs on old ones.
+  packing_bind_pairing(configured ? key_id.c_str() : "");
+#endif
   if (!configured) {
     state = HUB_SETUP;
 #ifndef WSOFT_ON_BASE

@@ -278,6 +278,10 @@ size_t WsoftPackerStrip::expire_idle(uint32_t now_ms, uint32_t idle_timeout_ms) 
 const char *wsoft_packer_effective_code(const WsoftPackerStrip &strip, const char *assigned) {
   const char *active = strip.active();
   if (active[0] != 0) return active;
+  // Packers signed in on this scale's screen come first: while any is on the strip, one of them
+  // must be selected (the save waits with NEED_PACKER, as before Hub ADR 0012), so a restart or a
+  // sign-out never moves their packs to the Hub's packer without anyone seeing it.
+  if (strip.count() > 0) return "";
   return assigned != nullptr ? assigned : "";
 }
 

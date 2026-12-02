@@ -244,6 +244,8 @@ void WsoftWeighingSaver::set_auto_save_ms(uint32_t ms) {
   auto_save_ms_ = ms;
 }
 
+uint32_t wsoft_auto_save_wait_ms(bool pack, uint32_t steady_ms) { return pack ? steady_ms : WSOFT_AUTO_SAVE_MS; }
+
 const char *wsoft_save_result_text(WsoftSaveResult result) {
   switch (result) {
     case WSOFT_SAVE_NONE: return "";

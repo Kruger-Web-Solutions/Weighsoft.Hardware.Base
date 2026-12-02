@@ -165,12 +165,13 @@ class WsoftPackerStrip {
 // Count & block rules (when require_packer_bags == true).
 // Returns WSOFT_SAVE_NONE when require_packer_bags is false or the active packer has remaining > 0.
 // assigned = the packer the Hub set for this scale (Hub ADR 0012, auto pack sizes), or null/"".
-// It counts as the active packer only while nobody is active on the strip (a strip packer always
-// wins), under the same rules: not in the roster -> NEED_PACKER, 0 remaining -> NO_BAGS.
+// It counts as the active packer only while nobody is signed in on the strip (a strip packer
+// always wins; signed in but none selected -> NEED_PACKER, as before), under the same rules: not in
+// the roster -> NEED_PACKER, 0 remaining -> NO_BAGS.
 WsoftSaveResult wsoft_packer_save_hold(const WsoftPackerRoster &roster, const WsoftPackerStrip &strip,
                                        const char *assigned = nullptr);
-// The packer a save counts for under those rules: the strip's active packer, else assigned when
-// not null or empty, else "". Never null.
+// The packer a save counts for under those rules: the strip's active packer; "" while the strip
+// holds packers but none is selected; else assigned when not null or empty, else "". Never null.
 const char *wsoft_packer_effective_code(const WsoftPackerStrip &strip, const char *assigned);
 // True when a saved weighing counts against the batch: PASS, operator_override, or plain save without Hi-Lo.
 bool wsoft_packer_counts_save(const WsoftHiloStamp *hilo);

@@ -223,6 +223,11 @@ bool wsoft_packing_valid(const WsoftPackingConfig &cfg) {
 
 bool wsoft_packing_active(const WsoftPackingConfig &cfg) { return cfg.auto_on && cfg.count > 0; }
 
+bool wsoft_packing_same_pairing(const char *stored_key_id, const char *key_id) {
+  return stored_key_id != nullptr && key_id != nullptr && stored_key_id[0] != 0 &&
+         strcmp(stored_key_id, key_id) == 0;
+}
+
 uint32_t wsoft_packing_steady_ms(const WsoftPackingConfig &cfg) {
   uint32_t s = cfg.steady_s;
   if (s < WSOFT_PACKING_STEADY_MIN_S) s = WSOFT_PACKING_STEADY_MIN_S;
