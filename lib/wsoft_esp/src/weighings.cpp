@@ -325,12 +325,13 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
   bool tapped = requests != save_answered;
   portEXIT_CRITICAL(&lock);
 
-  // The packer the save guard judged is the one stamped on the weighing below, even if the Hub or
-  // the strip changes the packer in between (the Hub task and the web task run apart from this one).
-  char judged[WSOFT_PACKER_CODE_MAX + 1] = "";
+  // The packer the save guard judged, with their name and batch as the guard saw them, is what is
+  // stamped on the weighing below, even if the Hub or the strip changes the packer or the roster in
+  // between (the Hub task and the web task run apart from this one).
+  PackersSaveMeta judged;
   bool guarded = false;
   if (hold != WSOFT_SAVE_WRITER && hold != WSOFT_SAVE_BLANK && packers_required()) {
-    WsoftSaveResult pack_hold = packers_save_hold(judged, sizeof judged);
+    WsoftSaveResult pack_hold = packers_save_hold(nullptr, 0, &judged);
     guarded = true;
     if (pack_hold != WSOFT_SAVE_NONE) hold = pack_hold;
   }
@@ -378,11 +379,18 @@ WsoftSaveResult weighings_update(bool linked, bool fresh, bool alarm, int32_t va
     char packer_name[WSOFT_PACKER_NAME_MAX + 1] = "";
     char bag_batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
     if (packers_required()) {
-      // The packer the guard judged above: the strip's active packer, else the one the Hub set for
-      // this scale (packers.cpp). Not judged (bag tracking came on in between): the one now.
-      packers_active_meta(guarded ? judged : nullptr, packer_code, sizeof packer_code, packer_name,
-                          sizeof packer_name, bag_batch_id, sizeof bag_batch_id);
-      packers_on_saved(packer_code, &hilo);
+      // The packer the guard judged above (the strip's active packer, else the one the Hub set for
+      // this scale, packers.cpp), as it stood then. Not judged (bag tracking came on in between):
+      // the one now. The bag comes off the batch stamped here, and no other.
+      if (guarded) {
+        strlcpy(packer_code, judged.code, sizeof packer_code);
+        strlcpy(packer_name, judged.name, sizeof packer_name);
+        strlcpy(bag_batch_id, judged.batch_id, sizeof bag_batch_id);
+      } else {
+        packers_active_meta(nullptr, packer_code, sizeof packer_code, packer_name, sizeof packer_name,
+                            bag_batch_id, sizeof bag_batch_id);
+      }
+      packers_on_saved(packer_code, &hilo, bag_batch_id);
     } else {
       // No bag tracking: the packer the Hub set for this scale (Hub ADR 0012), code and name, no
       // batch. Nobody set: no packer, as before.

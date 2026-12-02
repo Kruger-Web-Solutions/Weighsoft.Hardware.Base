@@ -32,11 +32,21 @@ bool packers_required();
 // the strip dropped back. Nobody set: everything here works exactly as before.
 void packers_set_assigned(const char *code);
 
+// The packer a save is stamped with: code, name (safe for a weighing, as packers_active_meta) and
+// open batch. All "" for nobody.
+struct PackersSaveMeta {
+  char code[WSOFT_PACKER_CODE_MAX + 1] = "";
+  char name[WSOFT_PACKER_NAME_MAX + 1] = "";
+  char batch_id[WSOFT_PACKER_BATCH_ID_MAX + 1] = "";
+};
+
 // Save guard for weighings_update(): returns WSOFT_SAVE_NONE whenever !packers_required()
 // or the active packer has remaining > 0; otherwise WSOFT_SAVE_NEED_PACKER / WSOFT_SAVE_NO_BAGS.
-// packer_out (may be null) gets the packer it judged ("" for nobody), read under the same lock,
-// for packers_active_meta(): the weighing then carries the packer the guard let through.
-WsoftSaveResult packers_save_hold(char *packer_out = nullptr, size_t packer_size = 0);
+// packer_out (may be null) gets the packer it judged ("" for nobody), read under the same lock.
+// meta (may be null) gets that packer's code, name and batch under the same lock too (bag
+// tracking on and the packer in the roster; else all ""): the weighing carries exactly the packer
+// and batch the guard let through, even if a pull changes the roster before the save is stored.
+WsoftSaveResult packers_save_hold(char *packer_out = nullptr, size_t packer_size = 0, PackersSaveMeta *meta = nullptr);
 
 // Copies a packer's code, name, and open batch_id when packers_required() and that packer is in
 // the roster. packer: the one packers_save_hold() judged; null = the active packer now (the one
@@ -47,7 +57,9 @@ bool packers_active_meta(const char *packer, char *code, size_t code_size, char 
                          char *batch_id, size_t batch_size);
 
 // Updates remaining count after a saved weighing or void, and refreshes strip activity.
-void packers_on_saved(const char *packer_code, const WsoftHiloStamp *hilo);
+// batch_id (not null): the batch stamped on the weighing; the bag comes off that batch only
+// (a pull that changed the packer's batch in between does not count the save on the new one).
+void packers_on_saved(const char *packer_code, const WsoftHiloStamp *hilo, const char *batch_id = nullptr);
 void packers_on_void(const char *packer_code, const char *batch_id = nullptr);
 
 // Shared-scale strip & offline/online auth.
@@ -102,6 +114,10 @@ size_t packers_take(WsoftPackerRoster &fresh, char (*resend)[WSOFT_PACKER_CODE_M
 // The pairing changed (packing_forget): the remembered sign-ins and sign-outs belong to the old
 // Hub, so they go (RAM and flash).
 void packers_forget_local();
+// At boot, before packing_bind_pairing (hub_begin): key_id = the pairing in use ("" = not
+// paired). The flash copy of the remembered sign-ins carries the pairing it was written under;
+// one from another pairing is dropped (also when packers_forget_local's write failed or was cut).
+void packers_bind_pairing(const char *key_id);
 void packers_failed();
 
 bool packers_bag_events_due();

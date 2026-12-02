@@ -245,7 +245,9 @@ size_t WsoftPackerStrip::sync_roster(const WsoftPackerRoster &roster, uint32_t n
                                      const WsoftPackerLocal *local) {
   size_t removed = apply_evicted(roster.evicted_codes, roster.evicted_count);
   for (size_t i = count_; i > 0; i--) {
-    if (wsoft_packer_find(roster, slots_[i - 1].code) == nullptr) {
+    // Gone from the roster, or made a floor manager (never on the strip: they never pack).
+    const WsoftPackerEntry *p = wsoft_packer_find(roster, slots_[i - 1].code);
+    if (p == nullptr || p->floor_manager) {
       remove_at(i - 1);
       removed++;
     }
@@ -289,10 +291,10 @@ size_t WsoftPackerStrip::expire_idle(uint32_t now_ms, uint32_t idle_timeout_ms) 
 
 namespace {
 
-// Index of code in list (case-insensitive, like the strip), or -1.
-int local_index(const char (*list)[WSOFT_PACKER_CODE_MAX + 1], uint8_t count, const char *code) {
+// Index of code in list (case-insensitive, like the strip), or -1. cap: the list's length.
+int local_index(const char (*list)[WSOFT_PACKER_CODE_MAX + 1], uint8_t count, size_t cap, const char *code) {
   if (code == nullptr || code[0] == 0) return -1;
-  for (size_t i = 0; i < count && i < WSOFT_PACKER_STRIP_MAX; i++) {
+  for (size_t i = 0; i < count && i < cap; i++) {
     if (eq_ci(list[i], code)) return (int)i;
   }
   return -1;
@@ -305,8 +307,8 @@ void local_remove_at(char (*list)[WSOFT_PACKER_CODE_MAX + 1], uint8_t *count, si
   memset(list[*count], 0, sizeof list[0]);
 }
 
-bool local_list_valid(const char (*list)[WSOFT_PACKER_CODE_MAX + 1], uint8_t count) {
-  if (count > WSOFT_PACKER_STRIP_MAX) return false;
+bool local_list_valid(const char (*list)[WSOFT_PACKER_CODE_MAX + 1], uint8_t count, size_t cap) {
+  if (count > cap) return false;
   for (size_t i = 0; i < count; i++) {
     if (memchr(list[i], 0, sizeof list[0]) == nullptr || !wsoft_packer_code_ok(list[i])) return false;
   }
@@ -324,44 +326,56 @@ void wsoft_packer_local_clear(WsoftPackerLocal *local) {
 }
 
 bool wsoft_packer_local_valid(const WsoftPackerLocal &local) {
-  return local_list_valid(local.here, local.here_count) && local_list_valid(local.out, local.out_count);
+  return local_list_valid(local.here, local.here_count, WSOFT_PACKER_STRIP_MAX) &&
+         local_list_valid(local.out, local.out_count, WSOFT_PACKERS_MAX);
 }
 
 bool wsoft_packer_local_has_here(const WsoftPackerLocal &local, const char *code) {
-  return local_index(local.here, local.here_count, code) >= 0;
+  return local_index(local.here, local.here_count, WSOFT_PACKER_STRIP_MAX, code) >= 0;
 }
 
 bool wsoft_packer_local_has_out(const WsoftPackerLocal &local, const char *code) {
-  return local_index(local.out, local.out_count, code) >= 0;
+  return local_index(local.out, local.out_count, WSOFT_PACKERS_MAX, code) >= 0;
 }
 
-bool wsoft_packer_local_signed_in(WsoftPackerLocal *local, const char *code) {
+bool wsoft_packer_local_signed_in(WsoftPackerLocal *local, const char *code, const WsoftPackerStrip *strip) {
   if (local == nullptr || !wsoft_packer_code_ok(code)) return false;
   bool changed = false;
-  int o = local_index(local->out, local->out_count, code);
+  int o = local_index(local->out, local->out_count, WSOFT_PACKERS_MAX, code);
   if (o >= 0) {
     local_remove_at(local->out, &local->out_count, (size_t)o);
     changed = true;
   }
-  if (local_index(local->here, local->here_count, code) < 0 && local->here_count < WSOFT_PACKER_STRIP_MAX) {
-    copy_trunc(local->here[local->here_count], sizeof local->here[0], code);
-    local->here_count++;
-    changed = true;
+  if (local_index(local->here, local->here_count, WSOFT_PACKER_STRIP_MAX, code) >= 0) return changed;
+  if (local->here_count >= WSOFT_PACKER_STRIP_MAX) {
+    // Full: the oldest one not on the strip makes room (left after a break or a restart without
+    // signing out). All on the strip: the strip has no room for code either.
+    for (size_t i = 0; i < local->here_count; i++) {
+      if (strip == nullptr || !strip->contains(local->here[i])) {
+        local_remove_at(local->here, &local->here_count, i);
+        changed = true;
+        break;
+      }
+    }
+    if (local->here_count >= WSOFT_PACKER_STRIP_MAX) return changed;
   }
-  return changed;
+  copy_trunc(local->here[local->here_count], sizeof local->here[0], code);
+  local->here_count++;
+  return true;
 }
 
 bool wsoft_packer_local_signed_out(WsoftPackerLocal *local, const WsoftPackerRoster &roster, const char *code) {
   if (local == nullptr || !wsoft_packer_code_ok(code)) return false;
   bool changed = false;
-  int h = local_index(local->here, local->here_count, code);
+  int h = local_index(local->here, local->here_count, WSOFT_PACKER_STRIP_MAX, code);
   if (h >= 0) {
     local_remove_at(local->here, &local->here_count, (size_t)h);
     changed = true;
   }
   const WsoftPackerEntry *p = wsoft_packer_find(roster, code);
-  if (p != nullptr && !p->floor_manager && local_index(local->out, local->out_count, code) < 0) {
-    if (local->out_count >= WSOFT_PACKER_STRIP_MAX) local_remove_at(local->out, &local->out_count, 0);
+  if (p != nullptr && !p->floor_manager && local_index(local->out, local->out_count, WSOFT_PACKERS_MAX, code) < 0) {
+    // Never full in practice: out holds as many as the roster, and only roster packers get in.
+    if (local->out_count >= WSOFT_PACKERS_MAX) local_remove_at(local->out, &local->out_count, 0);
     copy_trunc(local->out[local->out_count], sizeof local->out[0], p->code);
     local->out_count++;
     changed = true;
@@ -371,7 +385,7 @@ bool wsoft_packer_local_signed_out(WsoftPackerLocal *local, const WsoftPackerRos
 
 void wsoft_packer_local_mask(const WsoftPackerLocal &local, WsoftPackerRoster *roster) {
   if (roster == nullptr) return;
-  for (size_t i = 0; i < local.out_count && i < WSOFT_PACKER_STRIP_MAX; i++) {
+  for (size_t i = 0; i < local.out_count && i < WSOFT_PACKERS_MAX; i++) {
     WsoftPackerEntry *p = wsoft_packer_find_mut(roster, local.out[i]);
     if (p != nullptr) p->signed_in_here = false;
   }
@@ -469,10 +483,12 @@ bool wsoft_packer_counts_save(const WsoftHiloStamp *hilo) {
   return hilo->state == WSOFT_HILO_PASS || hilo->overridden;
 }
 
-bool wsoft_packer_record_save(WsoftPackerRoster *roster, const char *packer_code, const WsoftHiloStamp *hilo) {
+bool wsoft_packer_record_save(WsoftPackerRoster *roster, const char *packer_code, const WsoftHiloStamp *hilo,
+                              const char *batch_id) {
   if (roster == nullptr || !wsoft_packer_counts_save(hilo)) return false;
   WsoftPackerEntry *p = wsoft_packer_find_mut(roster, packer_code);
   if (p == nullptr) return false;
+  if (batch_id != nullptr && strcmp(p->batch_id, batch_id) != 0) return false;
   if (p->remaining > 0) p->remaining -= 1;
   return true;
 }

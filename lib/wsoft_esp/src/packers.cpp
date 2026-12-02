@@ -12,6 +12,7 @@
 #include <nvs.h>
 #endif
 #include <string.h>
+#include <wsoft_hub_code.h>
 
 static bool eq_ci(const char *a, const char *b) {
   if (a == nullptr || b == nullptr) return false;
@@ -65,11 +66,44 @@ static uint32_t next_events_ms = 0;
 static uint32_t last_ok_ms = 0;
 // The packer the Hub set for this scale (Hub ADR 0012), "" = nobody. Under the lock.
 static char assigned[WSOFT_PACKER_CODE_MAX + 1] = "";
+// The pairing (key id) the remembered sign-ins belong to, written with them. Under the lock.
+static char local_kid[WSOFT_HUB_ID_MAX] = "";
+// Set by packers_bind_pairing() at boot: until then the remembered sign-ins read from flash may be
+// another pairing's, so they are not put on the strip (packing_begin() sets the packer first).
+static bool local_bound = false;
+// The last write of the remembered sign-ins failed (or had no memory): packers_tick() tries again
+// at once, then 10 s after a failed try, the wait doubling up to 10 minutes, until one works. Not
+// faster: on a full flash each failed write can make NVS erase a page to find room, and a fixed
+// short retry would wear the flash. Under the lock; set by the save that holds the flash mutex.
+static bool local_unsaved = false;
+static uint32_t local_retry_ms = 0;
+static uint32_t local_retry_wait_ms = 0;
+static const uint32_t LOCAL_RETRY_FIRST_MS = 10000;
+static const uint32_t LOCAL_RETRY_MAX_MS = 600000;
+
+// Under the lock: the remembered sign-ins in flash are not the live ones. The first failure makes
+// the retry due at once (now_ms: also right after millis() wraps) and starts the wait again.
+static void local_mark_unsaved(uint32_t now_ms) {
+  if (local_unsaved) return;
+  local_unsaved = true;
+  local_retry_ms = now_ms;
+  local_retry_wait_ms = 0;
+}
+
+// The remembered sign-ins as kept in flash (key "local"): with the pairing they belong to, so a
+// copy from another pairing is never used (packers_bind_pairing). Plain bytes, checked at boot.
+struct StoredLocal {
+  WsoftPackerLocal local;
+  char kid[WSOFT_HUB_ID_MAX] = "";
+};
 
 // The remembered sign-ins come back on the strip only while the Hub has set a packer for this
 // scale: they matter only then (they keep the Hub's packer from taking their packs), and with
-// nobody set the strip works exactly as before. Under the lock.
-static const WsoftPackerLocal *refill_local() { return assigned[0] != 0 ? &local_signins : nullptr; }
+// nobody set the strip works exactly as before. Not before they are bound to the pairing in use
+// (packers_bind_pairing). Under the lock.
+static const WsoftPackerLocal *refill_local() {
+  return local_bound && assigned[0] != 0 ? &local_signins : nullptr;
+}
 
 static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails, bool with_local = false) {
   if (flash_mutex == nullptr) return;
@@ -77,9 +111,15 @@ static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails, 
   // is skipped; the live state is unchanged and the next save writes it.
   std::unique_ptr<WsoftPackerRoster> roster_p(with_roster ? new (std::nothrow) WsoftPackerRoster() : nullptr);
   std::unique_ptr<WsoftBagEventOutbox> outbox_p(with_outbox ? new (std::nothrow) WsoftBagEventOutbox() : nullptr);
-  std::unique_ptr<WsoftPackerLocal> local_p(with_local ? new (std::nothrow) WsoftPackerLocal() : nullptr);
+  std::unique_ptr<StoredLocal> local_p(with_local ? new (std::nothrow) StoredLocal() : nullptr);
   if ((with_roster && !roster_p) || (with_outbox && !outbox_p) || (with_local && !local_p)) {
     WSOFT_LOG.println("PACKERS save skipped: no memory");
+    if (with_local) {
+      uint32_t now = millis();
+      portENTER_CRITICAL(&lock);
+      local_mark_unsaved(now);  // packers_tick() tries again
+      portEXIT_CRITICAL(&lock);
+    }
     return;
   }
   uint32_t fails_copy = 0;
@@ -89,20 +129,44 @@ static void save_state(bool with_roster, bool with_outbox, bool with_pin_fails, 
   if (with_roster) *roster_p = roster;
   if (with_outbox) *outbox_p = outbox;
   if (with_pin_fails) fails_copy = pin_guard.fails();
-  if (with_local) *local_p = local_signins;
+  if (with_local) {
+    local_p->local = local_signins;
+    strlcpy(local_p->kid, local_kid, sizeof local_p->kid);
+  }
   portEXIT_CRITICAL(&lock);
 
+  bool local_ok = false;
   Preferences store;
   if (store.begin("packers", false)) {
     store.putUInt("ver", STORED_VERSION);
     if (with_roster) store.putBytes("roster", roster_p.get(), sizeof *roster_p);
     if (with_outbox) store.putBytes("outbox", outbox_p.get(), sizeof *outbox_p);
     if (with_pin_fails) store.putUInt("fails", fails_copy);
-    // A small key of its own (older firmware never reads it).
-    if (with_local) store.putBytes("local", local_p.get(), sizeof *local_p);
+    // A small key of its own (older firmware never reads it). Checked: a sign-out that is not in
+    // flash could come back after a restart, so a failed write is tried again (packers_tick).
+    if (with_local) local_ok = store.putBytes("local", local_p.get(), sizeof *local_p) == sizeof *local_p;
     store.end();
   }
+  bool was_unsaved = false;
+  if (with_local) {
+    // Still holding the flash mutex: the last write decides (saves run one at a time, each
+    // writing the newest lists).
+    uint32_t now = millis();
+    portENTER_CRITICAL(&lock);
+    was_unsaved = local_unsaved;
+    if (local_ok) {
+      local_unsaved = false;
+    } else {
+      local_mark_unsaved(now);
+    }
+    portEXIT_CRITICAL(&lock);
+  }
   xSemaphoreGive(flash_mutex);
+  if (with_local && !local_ok && !was_unsaved) {
+    WSOFT_LOG.println("PACKERS remembered sign-ins not saved (flash): trying again (10 s, then up to 10 min apart)");
+  } else if (with_local && local_ok && was_unsaved) {
+    WSOFT_LOG.println("PACKERS remembered sign-ins saved");
+  }
 }
 
 static bool roster_equal(const WsoftPackerRoster &a, const WsoftPackerRoster &b) {
@@ -139,10 +203,10 @@ void packers_begin() {
   // Boot-only copies on the heap, handed back when packers_begin() returns.
   std::unique_ptr<WsoftPackerRoster> stored_roster_p(new WsoftPackerRoster());
   std::unique_ptr<WsoftBagEventOutbox> stored_outbox_p(new WsoftBagEventOutbox());
-  std::unique_ptr<WsoftPackerLocal> stored_local_p(new WsoftPackerLocal());
+  std::unique_ptr<StoredLocal> stored_local_p(new StoredLocal());
   WsoftPackerRoster &stored_roster = *stored_roster_p;
   WsoftBagEventOutbox &stored_outbox = *stored_outbox_p;
-  WsoftPackerLocal &stored_local = *stored_local_p;
+  WsoftPackerLocal &stored_local = stored_local_p->local;
   // In place: a temporary roster (about 10 KB) overflowed the loop task's stack at boot.
   wsoft_packer_roster_reset(&stored_roster);
   stored_outbox.clear();
@@ -165,11 +229,14 @@ void packers_begin() {
         }
       }
       stored_fails = store.getUInt("fails", 0);
-      // Raw bytes: used only while they still follow the rules (wsoft_packer_local_valid).
-      if (store.getBytesLength("local") == sizeof stored_local) {
-        if (store.getBytes("local", &stored_local, sizeof stored_local) != sizeof stored_local ||
-            !wsoft_packer_local_valid(stored_local)) {
+      // Raw bytes: used only while they still follow the rules (wsoft_packer_local_valid) and
+      // name their pairing (ended inside its buffer); packers_bind_pairing() checks that pairing.
+      if (store.getBytesLength("local") == sizeof(StoredLocal)) {
+        if (store.getBytes("local", stored_local_p.get(), sizeof(StoredLocal)) != sizeof(StoredLocal) ||
+            !wsoft_packer_local_valid(stored_local) ||
+            memchr(stored_local_p->kid, 0, sizeof stored_local_p->kid) == nullptr) {
           wsoft_packer_local_clear(&stored_local);
+          stored_local_p->kid[0] = 0;
         }
       }
     }
@@ -183,9 +250,11 @@ void packers_begin() {
   roster = stored_roster;
   outbox = stored_outbox;
   local_signins = stored_local;
+  strlcpy(local_kid, stored_local_p->kid, sizeof local_kid);
   pin_guard = WsoftPackerPinGuard(stored_fails, millis());
   // The Hub's packer for this scale is not known yet (packing_begin() comes next): the remembered
-  // sign-ins come back on the strip when it is set (packers_set_assigned).
+  // sign-ins come back on the strip once it is set and they are bound to the pairing in use
+  // (packers_set_assigned, packers_bind_pairing).
   strip.sync_roster(roster, millis(), refill_local());
   portEXIT_CRITICAL(&lock);
 
@@ -222,13 +291,25 @@ void packers_set_assigned(const char *code) {
   if (changed) WSOFT_LOG.printf("PACKERS packer set by the Hub for this scale: %s\n", next[0] ? next : "nobody");
 }
 
-WsoftSaveResult packers_save_hold(char *packer_out, size_t packer_size) {
+WsoftSaveResult packers_save_hold(char *packer_out, size_t packer_size, PackersSaveMeta *meta) {
+  if (meta != nullptr) *meta = PackersSaveMeta();
+  bool found = false;
   portENTER_CRITICAL(&lock);
   WsoftSaveResult hold = wsoft_packer_save_hold(roster, strip, assigned, &local_signins);
-  if (packer_out != nullptr && packer_size > 0) {
-    strlcpy(packer_out, wsoft_packer_effective_code(roster, strip, assigned, &local_signins), packer_size);
+  const char *judged = wsoft_packer_effective_code(roster, strip, assigned, &local_signins);
+  if (packer_out != nullptr && packer_size > 0) strlcpy(packer_out, judged, packer_size);
+  if (meta != nullptr && roster.require_packer_bags && judged[0] != 0) {
+    // The stamp, taken with the decision: a pull between this and the save cannot change it.
+    const WsoftPackerEntry *p = wsoft_packer_find(roster, judged);
+    if (p != nullptr) {
+      strlcpy(meta->code, p->code, sizeof meta->code);
+      strlcpy(meta->name, p->name, sizeof meta->name);
+      strlcpy(meta->batch_id, p->batch_id, sizeof meta->batch_id);
+      found = true;
+    }
   }
   portEXIT_CRITICAL(&lock);
+  if (found) wsoft_make_weighing_safe(meta->name);  // as packers_active_meta
   return hold;
 }
 
@@ -257,11 +338,11 @@ bool packers_active_meta(const char *packer, char *code, size_t code_size, char 
   return ok;
 }
 
-void packers_on_saved(const char *packer_code, const WsoftHiloStamp *hilo) {
+void packers_on_saved(const char *packer_code, const WsoftHiloStamp *hilo, const char *batch_id) {
   bool changed = false;
   portENTER_CRITICAL(&lock);
   if (roster.require_packer_bags && packer_code != nullptr && packer_code[0] != 0) {
-    changed = wsoft_packer_record_save(&roster, packer_code, hilo);
+    changed = wsoft_packer_record_save(&roster, packer_code, hilo, batch_id);
     strip.touch_active(millis());
   }
   portEXIT_CRITICAL(&lock);
@@ -316,10 +397,10 @@ WsoftPackerPinResult packers_sign_in_offline(const char *code, const char *pin, 
     if (fresh != nullptr && fresh->has_verifier && memcmp(fresh->pin_salt, salt, sizeof salt) == 0 &&
         memcmp(fresh->pin_sha256, hash, sizeof hash) == 0) {
       pin_guard.right();
-      if (!fresh->floor_manager) {
-        strip.sign_in(fresh->code, now_ms);
+      if (!fresh->floor_manager && strip.sign_in(fresh->code, now_ms)) {
         // The Hub never hears this one: the board remembers it (a break or a restart keeps it).
-        local_changed = wsoft_packer_local_signed_in(&local_signins, fresh->code);
+        // Always with room: the oldest remembered packer not on the strip makes room.
+        local_changed = wsoft_packer_local_signed_in(&local_signins, fresh->code, &strip);
       }
       if (out_entry) *out_entry = *fresh;
       next_pull_ms = now_ms + AFTER_CHANGE_MS;
@@ -466,9 +547,8 @@ void packers_apply_auth(const WsoftPackerAuthReply &reply) {
         entry->signed_in_here = !reply.floor_manager;
         roster_changed = true;
       }
-      if (!reply.floor_manager) {
-        strip.sign_in(reply.code, now);
-        local_changed = wsoft_packer_local_signed_in(&local_signins, reply.code);
+      if (!reply.floor_manager && strip.sign_in(reply.code, now)) {
+        local_changed = wsoft_packer_local_signed_in(&local_signins, reply.code, &strip);
       }
       next_pull_ms = now + AFTER_CHANGE_MS;
     }
@@ -510,11 +590,25 @@ bool packers_sign_out(const char *code) {
 }
 
 void packers_tick(uint32_t now_ms) {
+  bool retry = false;
   portENTER_CRITICAL(&lock);
   if (roster.require_packer_bags) {
     strip.expire_idle(now_ms, WSOFT_PACKER_IDLE_DEFAULT_MS);
   }
+  if (local_unsaved && (int32_t)(now_ms - local_retry_ms) >= 0) {
+    // If this try fails too, the next one waits 10 s, then 20 s, 40 s ... at most 10 minutes.
+    if (local_retry_wait_ms == 0) {
+      local_retry_wait_ms = LOCAL_RETRY_FIRST_MS;
+    } else if (local_retry_wait_ms < LOCAL_RETRY_MAX_MS / 2) {
+      local_retry_wait_ms *= 2;
+    } else {
+      local_retry_wait_ms = LOCAL_RETRY_MAX_MS;
+    }
+    local_retry_ms = now_ms + local_retry_wait_ms;
+    retry = true;
+  }
   portEXIT_CRITICAL(&lock);
+  if (retry) save_state(false, false, false, true);
 }
 
 WsoftBagEventError packers_floor_issue(const char *event_id, const char *actor_code, const char *packer_code,
@@ -583,6 +677,28 @@ void packers_forget_local() {
   wsoft_packer_local_clear(&local_signins);
   portEXIT_CRITICAL(&lock);
   if (had) save_state(false, false, false, true);
+}
+
+void packers_bind_pairing(const char *key_id) {
+  if (live_local_p == nullptr) return;
+  char kid[WSOFT_HUB_ID_MAX];
+  strlcpy(kid, key_id != nullptr ? key_id : "", sizeof kid);
+  bool dropped = false;
+  portENTER_CRITICAL(&lock);
+  if (strcmp(local_kid, kid) != 0) {
+    // Written under another pairing (or none): another Hub's packers. An empty copy needs no write.
+    dropped = local_signins.here_count > 0 || local_signins.out_count > 0;
+    wsoft_packer_local_clear(&local_signins);
+    strlcpy(local_kid, kid, sizeof local_kid);
+  }
+  local_bound = true;
+  // A packer already set (packing_begin): the remembered sign-ins of this pairing show on the strip.
+  if (assigned[0] != 0) strip.sync_roster(roster, millis(), refill_local());
+  portEXIT_CRITICAL(&lock);
+  if (dropped) {
+    WSOFT_LOG.println("PACKERS remembered sign-ins were from another pairing: forgotten");
+    save_state(false, false, false, true);
+  }
 }
 
 void packers_failed() {

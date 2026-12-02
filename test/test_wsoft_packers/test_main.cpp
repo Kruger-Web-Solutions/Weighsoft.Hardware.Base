@@ -587,16 +587,20 @@ void test_local_lists_add_once_stay_bounded_and_check_a_flash_copy() {
   TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P001"));
   TEST_ASSERT_FALSE(wsoft_packer_local_signed_in(&local, "p001"));  // once, any case
   TEST_ASSERT_EQUAL(1, (int)local.here_count);
-  // here holds 8: a 9th is not remembered (8 others already count as signed in here).
+  // here holds 8 (as many as the strip): a 9th makes room by dropping the oldest (round 5; with a
+  // strip, the oldest not on it: test_a_sign_in_the_strip_took_is_always_remembered).
   for (int i = 2; i <= 8; i++) {
     char code[8];
     snprintf(code, sizeof code, "P%03d", i);
     TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, code));
   }
-  TEST_ASSERT_FALSE(wsoft_packer_local_signed_in(&local, "P009"));
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P009"));
   TEST_ASSERT_EQUAL(8, (int)local.here_count);
+  TEST_ASSERT_FALSE(wsoft_packer_local_has_here(local, "P001"));
+  TEST_ASSERT_TRUE(wsoft_packer_local_has_here(local, "P009"));
   TEST_ASSERT_TRUE(wsoft_packer_local_valid(local));
-  // out: only packers in the roster (not floor managers); a full out drops its oldest code.
+  // out: only packers in the roster (not floor managers), as many as the roster can hold, so a
+  // sign-out the Hub has not heard is never dropped (round 5: a full out dropped its oldest).
   WsoftPackerLocal outs;
   TEST_ASSERT_FALSE(wsoft_packer_local_signed_out(&outs, roster, "P009"));  // not in the roster
   roster.packers[1].floor_manager = true;
@@ -607,20 +611,23 @@ void test_local_lists_add_once_stay_bounded_and_check_a_flash_copy() {
     roster.packers[i].floor_manager = false;
   }
   for (int i = 0; i < 10; i++) TEST_ASSERT_TRUE(wsoft_packer_local_signed_out(&outs, roster, roster.packers[i].code));
-  TEST_ASSERT_EQUAL(8, (int)outs.out_count);
-  TEST_ASSERT_EQUAL_STRING("Q02", outs.out[0]);
-  TEST_ASSERT_EQUAL_STRING("Q09", outs.out[7]);
+  TEST_ASSERT_EQUAL(10, (int)outs.out_count);
+  TEST_ASSERT_EQUAL_STRING("Q00", outs.out[0]);
+  TEST_ASSERT_EQUAL_STRING("Q09", outs.out[9]);
   TEST_ASSERT_FALSE(wsoft_packer_local_signed_out(&outs, roster, "q09"));  // already there
   TEST_ASSERT_TRUE(wsoft_packer_local_valid(outs));
   // A copy from flash is used only while it follows these rules.
   WsoftPackerLocal bad = outs;
-  bad.out_count = 9;
+  bad.out_count = (uint8_t)(WSOFT_PACKERS_MAX + 1);
+  TEST_ASSERT_FALSE(wsoft_packer_local_valid(bad));
+  bad = local;
+  bad.here_count = 9;
   TEST_ASSERT_FALSE(wsoft_packer_local_valid(bad));
   bad = outs;
   memset(bad.out[3], 'A', sizeof bad.out[3]);  // no end inside its buffer
   TEST_ASSERT_FALSE(wsoft_packer_local_valid(bad));
   bad = outs;
-  memset(bad.out[7], 'A', sizeof bad.out[7]);  // the last one too, checked without reading past it
+  memset(bad.out[9], 'A', sizeof bad.out[9]);  // the last one too, checked without reading past it
   TEST_ASSERT_FALSE(wsoft_packer_local_valid(bad));
   bad = outs;
   strcpy(bad.out[3], "has space");
@@ -632,6 +639,159 @@ void test_local_lists_add_once_stay_bounded_and_check_a_flash_copy() {
   TEST_ASSERT_TRUE(wsoft_packer_local_valid(bad));
   TEST_ASSERT_EQUAL(0, (int)bad.here_count);
   TEST_ASSERT_EQUAL(0, (int)bad.out_count);
+}
+
+// Round 5 (CodeRabbit): a packer on the strip whom the Hub makes a floor manager leaves the strip
+// at the next pull, like one who leaves the roster. Kept, their slot held every save (a floor
+// manager has no bags) and the Hub's packer never counted again.
+void test_a_packer_made_floor_manager_leaves_the_strip() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  roster.packers[1].remaining = 4;
+  WsoftPackerStrip strip;
+  TEST_ASSERT_TRUE(strip.sign_in("P002", 1000));
+  TEST_ASSERT_EQUAL_STRING("P002", wsoft_packer_effective_code(roster, strip, "P001"));
+  roster.packers[1].floor_manager = true;
+  roster.packers[1].remaining = 0;
+  TEST_ASSERT_EQUAL(1, (int)strip.sync_roster(roster, 2000));
+  TEST_ASSERT_EQUAL(0, (int)strip.count());
+  TEST_ASSERT_EQUAL_STRING("", strip.active());
+  TEST_ASSERT_EQUAL_STRING("P001", wsoft_packer_effective_code(roster, strip, "P001"));
+  TEST_ASSERT_EQUAL(WSOFT_SAVE_NONE, wsoft_packer_save_hold(roster, strip, "P001"));
+  // A packer who stays a packer keeps their slot (and stays selected).
+  roster.packers[1].floor_manager = false;
+  TEST_ASSERT_TRUE(strip.sign_in("P002", 3000));
+  TEST_ASSERT_EQUAL(0, (int)strip.sync_roster(roster, 4000));
+  TEST_ASSERT_EQUAL_STRING("P002", strip.active());
+}
+
+// Round 5 (CodeRabbit): a sign-in the strip took is always remembered. here holds 8, like the
+// strip; when it is full, the oldest remembered packer who is not on the strip makes room (one
+// who left after a break or a restart without signing out). With all 8 on the strip there is no
+// room, and the strip could not have taken a 9th either.
+void test_a_sign_in_the_strip_took_is_always_remembered() {
+  WsoftPackerLocal local;
+  WsoftPackerStrip strip;
+  for (int i = 1; i <= 8; i++) {
+    char code[8];
+    snprintf(code, sizeof code, "P%03d", i);
+    TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, code, &strip));
+    if (i != 1 && i != 3) TEST_ASSERT_TRUE(strip.sign_in(code, 1000));  // P001, P003: on a break
+  }
+  TEST_ASSERT_EQUAL(8, (int)local.here_count);
+  TEST_ASSERT_TRUE(strip.sign_in("P009", 2000));
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P009", &strip));
+  TEST_ASSERT_EQUAL(8, (int)local.here_count);
+  TEST_ASSERT_FALSE(wsoft_packer_local_has_here(local, "P001"));  // the oldest one off the strip
+  TEST_ASSERT_TRUE(wsoft_packer_local_has_here(local, "P003"));
+  TEST_ASSERT_TRUE(wsoft_packer_local_has_here(local, "P009"));
+  for (int i = 2; i <= 8; i++) {
+    char code[8];
+    snprintf(code, sizeof code, "P%03d", i);
+    TEST_ASSERT_TRUE(wsoft_packer_local_has_here(local, code));
+  }
+  // P002 drops off the strip (a break; still remembered): now the oldest one off the strip, so it
+  // makes room for P010, before P003 (also off the strip, but newer).
+  TEST_ASSERT_TRUE(strip.sign_out("P002"));
+  TEST_ASSERT_TRUE(wsoft_packer_local_has_here(local, "P002"));
+  TEST_ASSERT_TRUE(strip.sign_in("P010", 3000));
+  TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&local, "P010", &strip));
+  TEST_ASSERT_FALSE(wsoft_packer_local_has_here(local, "P002"));
+  TEST_ASSERT_TRUE(wsoft_packer_local_has_here(local, "P003"));
+  TEST_ASSERT_TRUE(wsoft_packer_local_has_here(local, "P010"));
+  TEST_ASSERT_EQUAL(8, (int)local.here_count);
+  // All 8 remembered are on the strip: a code the strip does not have finds no room.
+  WsoftPackerLocal full;
+  WsoftPackerStrip full_strip;
+  for (int i = 1; i <= 8; i++) {
+    char code[8];
+    snprintf(code, sizeof code, "R%03d", i);
+    TEST_ASSERT_TRUE(full_strip.sign_in(code, 1000));
+    TEST_ASSERT_TRUE(wsoft_packer_local_signed_in(&full, code, &full_strip));
+  }
+  TEST_ASSERT_FALSE(full_strip.sign_in("R009", 2000));
+  TEST_ASSERT_FALSE(wsoft_packer_local_signed_in(&full, "R009", &full_strip));
+  TEST_ASSERT_FALSE(wsoft_packer_local_has_here(full, "R009"));
+  TEST_ASSERT_EQUAL(8, (int)full.here_count);
+}
+
+// Round 5 (CodeRabbit): nine and more sign-outs while the Hub is away. out holds as many as the
+// roster, so none is dropped: after a restart the boot mask still covers every one, and each is
+// asked again until the Hub agrees (up to resend_max a pull, the rest at the next one).
+void test_every_sign_out_the_hub_has_not_heard_is_kept() {
+  WsoftPackerRoster roster;
+  roster.require_packer_bags = true;
+  roster.count = 12;
+  for (int i = 0; i < 12; i++) {
+    snprintf(roster.packers[i].code, sizeof roster.packers[i].code, "S%02d", i);
+    roster.packers[i].signed_in_here = true;
+  }
+  WsoftPackerLocal local;
+  for (int i = 0; i < 12; i++) {
+    TEST_ASSERT_TRUE(wsoft_packer_local_signed_out(&local, roster, roster.packers[i].code));
+  }
+  TEST_ASSERT_EQUAL(12, (int)local.out_count);
+  TEST_ASSERT_TRUE(wsoft_packer_local_valid(local));
+  // A restart with the roster kept in flash before the sign-outs: every mark is taken off.
+  WsoftPackerRoster stored = roster;
+  wsoft_packer_local_mask(local, &stored);
+  WsoftPackerStrip strip;
+  for (int i = 0; i < 12; i++) TEST_ASSERT_FALSE(stored.packers[i].signed_in_here);
+  TEST_ASSERT_FALSE(wsoft_packer_anyone_here(stored, strip, &local));
+  // The Hub comes back without having heard any: 8 asked again now, 4 at the next pull.
+  char resend[WSOFT_PACKER_STRIP_MAX][WSOFT_PACKER_CODE_MAX + 1] = {};
+  size_t sent = 99;
+  WsoftPackerRoster fresh = roster;
+  wsoft_packer_local_take(&local, &fresh, resend, WSOFT_PACKER_STRIP_MAX, &sent);
+  TEST_ASSERT_EQUAL(8, (int)sent);
+  TEST_ASSERT_EQUAL(12, (int)local.out_count);
+  TEST_ASSERT_FALSE(wsoft_packer_anyone_here(fresh, strip, &local));
+  // The Hub heard 8 of them: those leave out, the last 4 are asked again.
+  fresh = roster;
+  for (int i = 0; i < 8; i++) fresh.packers[i].signed_in_here = false;
+  wsoft_packer_local_take(&local, &fresh, resend, WSOFT_PACKER_STRIP_MAX, &sent);
+  TEST_ASSERT_EQUAL(4, (int)sent);
+  for (int i = 8; i < 12; i++) {
+    bool asked = false;
+    for (size_t k = 0; k < sent; k++) asked = asked || strcmp(resend[k], roster.packers[i].code) == 0;
+    TEST_ASSERT_TRUE(asked);
+  }
+  TEST_ASSERT_EQUAL(4, (int)local.out_count);
+  fresh = roster;
+  for (int i = 0; i < 12; i++) fresh.packers[i].signed_in_here = false;
+  wsoft_packer_local_take(&local, &fresh, resend, WSOFT_PACKER_STRIP_MAX, &sent);
+  TEST_ASSERT_EQUAL(0, (int)sent);
+  TEST_ASSERT_EQUAL(0, (int)local.out_count);
+}
+
+// Round 5 (CodeRabbit): the batch stamped on a weighing is the one its bag comes off. A pull that
+// swaps the packer's batch between the stamp and the count must not count it on the new batch
+// (the Hub counts a save only on the batch stamped on it).
+void test_a_save_counts_only_on_the_batch_stamped_on_it() {
+  WsoftPackerRoster roster;
+  two_packer_roster(&roster);
+  TEST_ASSERT_EQUAL(5, (int)roster.packers[0].remaining);
+  TEST_ASSERT_TRUE(wsoft_packer_record_save(&roster, "P001", nullptr, "b-thandi"));
+  TEST_ASSERT_EQUAL(4, (int)roster.packers[0].remaining);
+  strcpy(roster.packers[0].batch_id, "b-thandi-2");
+  roster.packers[0].remaining = 30;
+  TEST_ASSERT_FALSE(wsoft_packer_record_save(&roster, "P001", nullptr, "b-thandi"));
+  TEST_ASSERT_EQUAL(30, (int)roster.packers[0].remaining);
+  TEST_ASSERT_FALSE(wsoft_packer_record_save(&roster, "P001", nullptr, ""));  // stamped with no batch
+  TEST_ASSERT_EQUAL(30, (int)roster.packers[0].remaining);
+  // No batch given: as before (the packer's open batch).
+  TEST_ASSERT_TRUE(wsoft_packer_record_save(&roster, "P001", nullptr));
+  TEST_ASSERT_EQUAL(29, (int)roster.packers[0].remaining);
+  // A batch the board opened itself before the Hub named it ("" on both sides) still counts.
+  roster.packers[0].batch_id[0] = 0;
+  TEST_ASSERT_TRUE(wsoft_packer_record_save(&roster, "P001", nullptr, ""));
+  TEST_ASSERT_EQUAL(28, (int)roster.packers[0].remaining);
+  // A save that does not count (Hi-Lo LOW, not overridden) never does, whatever the batch.
+  WsoftHiloStamp low;
+  low.on = true;
+  low.state = WSOFT_HILO_LOW;
+  TEST_ASSERT_FALSE(wsoft_packer_record_save(&roster, "P001", &low, ""));
+  TEST_ASSERT_EQUAL(28, (int)roster.packers[0].remaining);
 }
 
 // The pull names the strip's packers, then the remembered ones not on the strip, at most 8 in
@@ -862,6 +1022,10 @@ int main(int, char **) {
   RUN_TEST(test_sign_out_here_stands_until_the_hub_agrees);
   RUN_TEST(test_remembered_sign_ins_end_when_a_pull_says_they_are_gone);
   RUN_TEST(test_local_lists_add_once_stay_bounded_and_check_a_flash_copy);
+  RUN_TEST(test_a_packer_made_floor_manager_leaves_the_strip);
+  RUN_TEST(test_a_sign_in_the_strip_took_is_always_remembered);
+  RUN_TEST(test_every_sign_out_the_hub_has_not_heard_is_kept);
+  RUN_TEST(test_a_save_counts_only_on_the_batch_stamped_on_it);
   RUN_TEST(test_pull_request_names_remembered_packers_too);
   RUN_TEST(test_assigned_packer_counts_bags_and_stops_at_zero);
   RUN_TEST(test_floor_manager_issue_and_handin);

@@ -1355,8 +1355,11 @@ void hub_begin() {
   config_mutex = xSemaphoreCreateMutex();
   load_config();
 #ifdef WSOFT_ON_BASE
-  // Pack sizes in flash are used only with the pairing that fetched them (packing.cpp); none here
-  // when the board is not paired. Before the Hub task starts, so no pull runs on old ones.
+  // The remembered sign-ins and the pack sizes in flash are used only with the pairing they were
+  // written under (packers.cpp, packing.cpp); none here when the board is not paired. Sign-ins
+  // first: the packer set by packing_bind_pairing puts the remembered ones back on the strip.
+  // Before the Hub task starts, so no pull runs on old ones.
+  packers_bind_pairing(configured ? key_id.c_str() : "");
   packing_bind_pairing(configured ? key_id.c_str() : "");
 #endif
   if (!configured) {
