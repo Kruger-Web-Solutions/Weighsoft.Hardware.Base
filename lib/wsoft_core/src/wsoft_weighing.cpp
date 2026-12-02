@@ -170,8 +170,25 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   bool loaded = r.linked && r.fresh && r.value > 0;
   bool same_as_saved = last_.valid && r.value == last_.value && r.decimals == last_.decimals && r.unit == last_.unit;
   bool outside = hilo == WSOFT_HILO_LOW || hilo == WSOFT_HILO_HIGH;
-  // Lift-off mode: the still period of this reading already gave the pending load.
-  bool qualified = lift_off_ && has_pending_ && pending_since_ == unchanged_since_;
+  // Lift-off mode (Hub ADR 0013): is this reading still the load that waits? A pack that waits stays
+  // the pack while it is, as today's auto save saved it at that moment. A miss that waits is judged
+  // again when the Hi-Lo state of the reading changes (a top-up inside the RS485 stable range, new
+  // limits from the Hub): the new verdict replaces it at once, as today's auto save saved a load the
+  // moment it turned PASS. A still period that restarted while the load did not move (a lost poll, a
+  // short signal gap; the reading is back within the stable range of the waiting weight) is the
+  // waiting load's own again: it keeps its weight, time and stamp, and a hold since then cannot
+  // drop it.
+  bool same_verdict = pending_state_ == WSOFT_HILO_PASS || hilo == pending_state_;
+  if (lift_off_ && has_pending_ && same_verdict && pending_since_ != unchanged_since_ && r.linked && r.fresh &&
+      r.decimals == pending_.decimals && r.unit == pending_.unit) {
+    const int64_t off = (int64_t)r.value - (int64_t)pending_.value;
+    if (off <= range && off >= -range) pending_since_ = unchanged_since_;
+  }
+  // The still period of this reading already gave the pending load, with this verdict.
+  bool qualified = lift_off_ && has_pending_ && pending_since_ == unchanged_since_ && same_verdict;
+  // A load waits, and the load on the scale now is not a bag: the bag came off and a scoop or spill
+  // stayed on, so there was no 0. The waiting bag is saved at the 0; nothing is saved in its place.
+  bool not_a_bag_over_pending = lift_off_ && has_pending_ && loaded && !bag;
 
   // The notice: the real reason, not just the first check that failed. A load that has not
   // been off the scale is the reason even while it still moves (9 Nov 2026: the Edge said
@@ -187,6 +204,7 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
   if (blocked == WSOFT_SAVE_NO_SIGNAL || blocked == WSOFT_SAVE_BLANK || blocked == WSOFT_SAVE_ALARM) waiting_ = blocked;
   else if (r.now_unix < TRADE_CLOCK_VALID_AFTER) waiting_ = WSOFT_SAVE_NO_CLOCK;
   else if (loaded && !new_load) waiting_ = same_as_saved ? WSOFT_SAVE_ALREADY : WSOFT_SAVE_NEED_ZERO;
+  else if (not_a_bag_over_pending) waiting_ = WSOFT_SAVE_NEED_ZERO;  // take it off: the bag saves at the 0
   else if (hold == WSOFT_SAVE_NEED_PACKER || hold == WSOFT_SAVE_NO_BAGS) waiting_ = hold;
   else if (!loaded) waiting_ = WSOFT_SAVE_NONE;
   else if (queue_full) waiting_ = WSOFT_SAVE_FULL;
@@ -249,6 +267,9 @@ WsoftSaveResult WsoftWeighingSaver::update(const TradeReading &r, bool auto_save
     }
     return WSOFT_SAVE_NONE;
   }
+  // Lift-off mode: a tap never saves a load that is not a bag in place of the bag that waits (it came
+  // off, a scoop or spill stayed on): the scale must show 0, and the waiting bag is saved then.
+  if (not_a_bag_over_pending) return save_requested ? WSOFT_SAVE_NEED_ZERO : WSOFT_SAVE_NONE;
 
   if (!save_requested && !(auto_save && new_load)) return WSOFT_SAVE_NONE;
   if (!save_requested && still_ms < auto_save_ms_) return WSOFT_SAVE_NONE;
@@ -440,4 +461,14 @@ bool wsoft_save_notice_unit(WsoftSaveResult result, const char *unit_label, Wsof
 
 bool wsoft_save_notice(WsoftSaveResult result, WsoftSaveNotice *out) {
   return wsoft_save_notice_unit(result, "BAGS", out);
+}
+
+bool wsoft_save_notice_lift(WsoftSaveResult result, const char *unit_label, bool lift_off, WsoftSaveNotice *out) {
+  WsoftSaveNotice n;
+  if (!wsoft_save_notice_unit(result, unit_label, &n)) return false;
+  // Auto pack mode saves a bag outside every size as a miss when it comes off (Hub ADR 0013): the
+  // second-tap hint would tell the packer it is not saved, and two taps make the miss a pack.
+  if (lift_off && result == WSOFT_SAVE_OUT_OF_LIMITS) n.detail = "Fix it or it counts as a miss";
+  if (out) *out = n;
+  return true;
 }
