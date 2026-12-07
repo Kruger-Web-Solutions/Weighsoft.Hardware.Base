@@ -24,9 +24,13 @@
 
 namespace CaptivePortal {
 
-// The board's own page, at the address the request came in on: http://192.168.4.1/ on the hotspot.
+// Where a phone on the hotspot lands: the board's "Pick your Wi-Fi" list (Rhyno, 7 Dec 2026:
+// joining the hotspot is for putting the scale on Wi-Fi). After the login the page goes on to it.
+// It lists the networks; one tap gives the password box, the board's name and a static IP choice.
+// Elsewhere: the board's home page, at the address the request came in on.
 inline String homeUrl(AsyncWebServerRequest* request) {
-  return String("http://") + request->client()->localIP().toString() + "/";
+  IPAddress local = request->client()->localIP();
+  return String("http://") + local.toString() + (local == WiFi.softAPIP() ? "/wifi/scan" : "/");
 }
 
 // True for a request through the hotspot for a name that is not the board's address.

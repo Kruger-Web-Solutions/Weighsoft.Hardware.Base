@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Hotspot pop-up now works on Android, and it opens on "Pick your Wi-Fi"** (Rhyno, 7 Dec 2026:
+  on an Android phone nothing popped up). The core's DNSServer answered every lookup that carries
+  Android's EDNS0 record with a broken "no such name" reply, and answered IPv6 lookups with an IPv4
+  record, so Android never reached its sign-in check. The hotspot now has its own small DNS answer
+  (`lib/framework/CaptiveDnsReply.h`, host-tested in `test/test_captive_dns`, served by
+  `CaptiveDns.h` to phones on the hotspot only). The pop-up lands on the Wi-Fi scan list
+  (`/wifi/scan`, after the login): tap your Wi-Fi, type its password, choose a static IP if wanted.
 - **W-Soft: a phone that joins the board's hotspot opens the board's page by itself, and the
   screen's Wi-Fi page shows the password and a QR code** (Rhyno and Tikas, 7 Dec 2026). Every
   board on this firmware (all W-Soft boards included): the hotspot answers the "is there internet?"
