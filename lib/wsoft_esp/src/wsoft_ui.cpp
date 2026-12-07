@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 
 #include <gen/wsoft_ui_presets.h>
 #include <wsoft_gfx.h>
@@ -813,6 +814,7 @@ struct Facts {
   char ip[20];
   char address[20];
   char ap_name[33];  // 32 characters at most: a longer answer from the Wi-Fi driver is not the name
+  char ap_password[65];  // 64 characters at most, read from the Wi-Fi driver
   char plate_sa[40];
   char plate_limits[56];
   char preset[24];
@@ -925,6 +927,20 @@ static void gather(Facts *f) {
   if (page == WSOFT_UI_PAGE_NO_PIN && in.wifi_up) strlcpy(f->address, f->ip, sizeof f->address);
   in.address = f->address;
   in.ap_name = f->ap_name;
+  // The hotspot's password, only while the join steps show (no Wi-Fi, hotspot on): a technician
+  // at the board reads it there or scans the QR code (Rhyno and Tikas, 7 Dec 2026). The driver
+  // holds it in 64 bytes with no ending 0 when all 64 are used.
+  f->ap_password[0] = 0;
+  if (hotspot && !in.wifi_up) {
+    wifi_config_t conf;
+    if (esp_wifi_get_config(WIFI_IF_AP, &conf) == ESP_OK) {
+      size_t len = strnlen((const char *)conf.ap.password, sizeof conf.ap.password);
+      if (len >= sizeof f->ap_password) len = sizeof f->ap_password - 1;
+      memcpy(f->ap_password, conf.ap.password, len);
+      f->ap_password[len] = 0;
+    }
+  }
+  in.ap_password = f->ap_password;
 
   bool packer_on = false;
   f->pack_unit[0] = f->floor_code[0] = f->floor_name[0] = 0;

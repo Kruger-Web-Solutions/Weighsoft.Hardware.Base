@@ -21,6 +21,7 @@
 #include "wsoft_gfx.h"
 #include "wsoft_ui_model.h"
 #include "wsoft_ui_paint.h"
+#include "wsoft_qr.h"
 
 void setUp() {}
 void tearDown() {}
@@ -689,6 +690,7 @@ void test_the_model_as_json_for_the_browser_copy() {
   FILL(model.label); FILL(model.weight); FILL(model.unit); FILL(model.word); FILL(model.product);
   FILL(model.target); FILL(model.low); FILL(model.high); FILL(model.gross); FILL(model.save_line);
   FILL(model.zero_line); FILL(model.title); FILL(model.message); FILL(model.address); FILL(model.ap_name);
+  FILL(model.ap_password);
   model.tile_count = WSOFT_UI_TILES_MAX;
   for (int i = 0; i < WSOFT_UI_TILES_MAX; i++) {
     FILL(model.tiles[i].caption);
@@ -729,8 +731,46 @@ void test_model_pages() {
   wsoft_ui_model(in, &model);
   TEST_ASSERT_EQUAL_STRING("WI-FI", model.title);
   TEST_ASSERT_EQUAL_STRING("Weighsoft-Esp-NEW", model.ap_name);
+  in.ap_password = "weighsoft";
+  wsoft_ui_model(in, &model);
+  TEST_ASSERT_EQUAL_STRING("weighsoft", model.ap_password);
 }
 
+
+// The QR code on the Wi-Fi page: the text a phone camera joins with, and a symbol it can read.
+void test_wifi_qr_text() {
+  char text[WSOFT_WIFI_QR_TEXT_MAX];
+  TEST_ASSERT_TRUE(wsoft_wifi_qr_text("Weighsoft-Esp-Reader", "weighsoft", text, sizeof text));
+  TEST_ASSERT_EQUAL_STRING("WIFI:T:WPA;S:Weighsoft-Esp-Reader;P:weighsoft;;", text);
+  // No password: an open hotspot.
+  TEST_ASSERT_TRUE(wsoft_wifi_qr_text("Bench", "", text, sizeof text));
+  TEST_ASSERT_EQUAL_STRING("WIFI:T:nopass;S:Bench;;", text);
+  // \ ; , : " get a backslash, so a name or password holding them still reads right.
+  TEST_ASSERT_TRUE(wsoft_wifi_qr_text("a;b,c", "p:q\"r\\s", text, sizeof text));
+  TEST_ASSERT_EQUAL_STRING("WIFI:T:WPA;S:a\\;b\\,c;P:p\\:q\\\"r\\\\s;;", text);
+  // Too small a buffer says so.
+  char small[8];
+  TEST_ASSERT_FALSE(wsoft_wifi_qr_text("Weighsoft-Esp-Reader", "weighsoft", small, sizeof small));
+  // The longest name and password, every character escaped, still fit the text and a symbol.
+  char ssid[33], pass[65];
+  memset(ssid, ';', 32); ssid[32] = 0;
+  memset(pass, '"', 64); pass[64] = 0;
+  TEST_ASSERT_TRUE(wsoft_wifi_qr_text(ssid, pass, text, sizeof text));
+  static uint8_t qr[WSOFT_QR_BUF];
+  int n = wsoft_qr_encode(text, qr);
+  TEST_ASSERT_TRUE(n >= 21 && n <= 57);
+}
+
+void test_wifi_qr_symbol() {
+  static uint8_t qr[WSOFT_QR_BUF];
+  int n = wsoft_qr_encode("WIFI:T:WPA;S:Weighsoft-Esp-Reader;P:weighsoft;;", qr);
+  TEST_ASSERT_EQUAL(29, n);  // version 3
+  // The three finder squares: dark corners top left, top right and bottom left, light bottom right.
+  TEST_ASSERT_TRUE(wsoft_qr_dark(qr, 0, 0));
+  TEST_ASSERT_TRUE(wsoft_qr_dark(qr, n - 1, 0));
+  TEST_ASSERT_TRUE(wsoft_qr_dark(qr, 0, n - 1));
+  TEST_ASSERT_FALSE(wsoft_qr_dark(qr, 7, 7));
+}
 void test_model_same_facts_same_bytes() {
   // The board compares models byte by byte to see what changed.
   WsoftUiInput in = weighing();
@@ -1199,6 +1239,8 @@ int main(int, char **) {
   RUN_TEST(test_a_plate_never_shows_a_cut_number);
   RUN_TEST(test_there_is_a_golden_for_every_screen);
   RUN_TEST(test_model_packer_strip_and_dynamic_unit);
+  RUN_TEST(test_wifi_qr_text);
+  RUN_TEST(test_wifi_qr_symbol);
   RUN_TEST(test_every_screen_on_the_yellow_board);
   RUN_TEST(test_every_screen_on_the_waveshare);
   return UNITY_END();

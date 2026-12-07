@@ -80,6 +80,7 @@ struct WsoftUiInput {
   int pin_count = 0;          // digits typed
   const char *address = "";   // to open in a browser: the no-PIN note and the Wi-Fi page; "" when there is none
   const char *ap_name = "";   // the board's own hotspot; "" when it is off
+  const char *ap_password = "";  // its password while the board has no Wi-Fi (the join steps); "" otherwise
 
   // packer strip & floor manager (zero / false when packer_on == false)
   bool packer_on = false;

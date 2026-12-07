@@ -138,7 +138,7 @@ const WSoftHubForm: FC = () => {
           autoComplete="off"
           inputProps={{ spellCheck: false }}
           helperText={
-            'On the Hub: Devices, open this device, press New pairing code, then Copy code. ' +
+            'On the Hub: Technician > Scales & connecting, open this scale (or Add scale), press New pairing code, then Copy code. ' +
             'Paste it here. The board keeps it secret and never shows it again.'
           }
         />

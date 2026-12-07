@@ -373,6 +373,7 @@ void wsoft_ui_model(const WsoftUiInput &in, WsoftUiModel *m) {
   m->pin_count = (uint8_t)(in.pin_count < 0 ? 0 : in.pin_count > max_pin ? max_pin : in.pin_count);
   put(m->address, in.address);
   put(m->ap_name, in.ap_name);
+  put(m->ap_password, in.ap_password);
 }
 
 // ---------- the model as JSON ----------
@@ -495,6 +496,7 @@ size_t wsoft_ui_model_json(const WsoftUiModel &m, char *out, size_t size) {
   j.number("pin_count", m.pin_count);
   j.text("address", m.address);
   j.text("ap_name", m.ap_name);
+  j.text("ap_password", m.ap_password);
   j.flag("packer_on", m.packer_on);
   j.text("pack_unit", m.pack_unit);
   j.number("strip_count", m.strip_count);

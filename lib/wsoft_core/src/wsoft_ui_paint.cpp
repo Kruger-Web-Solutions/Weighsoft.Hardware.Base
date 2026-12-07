@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "gen/wsoft_ui_colors.h"
+#include "wsoft_qr.h"
 
 // Line-for-line with the paint functions in tools/wsoft-ui/ref.js. Every number here is a
 // position in the 320 x 240 layout. Keep the order of every sum and product the same there
@@ -739,6 +740,45 @@ static void paint_tile(WsoftCanvas &c, const Theme &T, const WsoftUiBox &box, co
   }
 }
 
+// The Wi-Fi page's join steps share the page with a QR code: words left of it, the code right.
+static const double STEP_ROOM = 166;
+static const double QR_X = 216, QR_Y = 42, QR_BOX = 96;
+static const uint16_t QR_INK = 0x0000;
+
+// The hotspot as a QR code a phone camera joins: dark squares on white with one white square
+// all round, as big as whole layout units allow in the box. Made again only when the name or
+// password changes; nothing is drawn when they do not fit a symbol.
+static void paint_wifi_qr(WsoftCanvas &c, const WsoftUiModel &m, const Theme &T) {
+  static char made_for[WSOFT_WIFI_QR_TEXT_MAX] = {1};
+  static uint8_t qr[WSOFT_QR_BUF];
+  static int n = 0;
+  char text[WSOFT_WIFI_QR_TEXT_MAX];
+  if (!wsoft_wifi_qr_text(m.ap_name, m.ap_password, text, sizeof text)) return;
+  if (strcmp(text, made_for) != 0) {
+    n = wsoft_qr_encode(text, qr);
+    strcpy(made_for, text);
+  }
+  if (n == 0) return;
+  const int s = (int)QR_BOX / (n + 2);
+  if (s < 1) return;
+  const int side = s * (n + 2);
+  const double x0 = QR_X + ((int)QR_BOX - side) / 2, y0 = QR_Y + ((int)QR_BOX - side) / 2;
+  c.rect(x0, y0, side, side, WHITE);
+  for (int y = 0; y < n; y++) {
+    int x = 0;
+    while (x < n) {
+      if (!wsoft_qr_dark(qr, x, y)) {
+        x++;
+        continue;
+      }
+      const int from = x;
+      while (x < n && wsoft_qr_dark(qr, x, y)) x++;
+      c.rect(x0 + s * (1 + from), y0 + s * (1 + y), s * (x - from), s, QR_INK);
+    }
+  }
+  c.text("SCAN TO JOIN", QR_X + QR_BOX / 2, QR_Y + QR_BOX + 10, TINY, T.soft, WSOFT_CENTER);
+}
+
 static void paint_page(WsoftCanvas &c, const WsoftUiModel &m, const Theme &T) {
   char cut[CUT_SIZE];
   c.rect(0, 20, 320, 220, T.bg);
@@ -839,18 +879,22 @@ static void paint_page(WsoftCanvas &c, const WsoftUiModel &m, const Theme &T) {
     c.text("Restart the board to open its hotspot", 160, 144, TINY, T.soft, WSOFT_CENTER);
     paint_tile(c, T, WSOFT_UI_BOX_WIDE, "", "BACK", WSOFT_UI_LOOK_PLAIN);
   } else {
+    // The join steps (Rhyno and Tikas, 7 Dec 2026): the hotspot, its password and the address,
+    // one number each, and the same Wi-Fi as a QR code on the right for a phone camera.
     for (int i = 0; i < 3; i++) {
       char number[2] = {(char)('1' + i), 0};
-      c.disc(22, 58 + i * 40, 10, T.accent);
-      c.text(number, 22, 58 + i * 40, SMALL, WHITE, WSOFT_CENTER);
+      c.disc(22, 54 + i * 40, 10, T.accent);
+      c.text(number, 22, 54 + i * 40, SMALL, WHITE, WSOFT_CENTER);
     }
-    c.text("On your phone, join this Wi-Fi", 42, 50, TINY, T.soft);
-    if (c.width(m.ap_name, MID) <= 268) c.text(m.ap_name, 42, 67, MID, T.ink);
-    else c.text(c.fit(m.ap_name, SMALL, 268, cut, sizeof cut), 42, 67, SMALL, T.ink);
-    c.text("Then open this address", 42, 90, TINY, T.soft);
-    c.text(m.address, 42, 107, MID, T.ink);
-    c.text("Log in, tap Wi-Fi and pick yours", 42, 138, SMALL, T.ink);
-    c.text("The board keeps looking for its saved Wi-Fi by itself", 42, 170, TINY, T.wait_ink);
+    c.text("Join this Wi-Fi", 42, 46, TINY, T.soft);
+    text_fit(c, m.ap_name, 42, 62, MID, SMALL, STEP_ROOM, T.ink, WSOFT_LEFT);
+    c.text("Password", 42, 86, TINY, T.soft);
+    text_fit(c, m.ap_password[0] ? m.ap_password : "none", 42, 102, MID, SMALL, STEP_ROOM, T.ink, WSOFT_LEFT);
+    c.text("Open in a browser (or it pops up)", 42, 126, TINY, T.soft);
+    c.text(m.address, 42, 142, MID, T.ink);
+    paint_wifi_qr(c, m, T);
+    c.text("Log in, tap Wi-Fi and pick yours", 42, 164, SMALL, T.ink);
+    c.text("The board keeps looking for its saved Wi-Fi by itself", 42, 180, TINY, T.wait_ink);
     paint_tile(c, T, WSOFT_UI_BOX_WIDE, "", "BACK", WSOFT_UI_LOOK_PLAIN);
   }
 }
