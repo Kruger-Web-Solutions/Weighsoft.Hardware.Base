@@ -47,6 +47,48 @@ Pins that stay as on the headless S3: scale UART RX 18 / TX 17, HX711 DT 1 / SCK
 relays 4 / 5 / 6, RGB LED 48, USB 19 / 20. Never use 0, 3, 45, 46 (strapping), 26-32 (flash),
 35-37 (octal PSRAM), 43 / 44 (UART0).
 
+## Load cell: SparkFun HX711 amp (added 7 Dec 2026)
+
+The load cell board is the **SparkFun Load Cell Amp (HX711)**. Its S3 side has five pins
+(VDD, VCC, DAT, CLK, GND); its load cell side has RED, BLK, WHT, GRN (and YLW).
+
+**Never use 5V.** The S3's pins are 3.3 V only.
+
+| HX711 amp pin | Goes to | Wire |
+|---|---|---|
+| VDD | bridge to the amp's own VCC pin (short link on the amp) | |
+| VCC | any S3 **3V3** pin (sharing it with the screen's 3V3 is fine) | red |
+| DAT | S3 **GPIO1** | |
+| CLK | S3 **GPIO2** | |
+| GND | any S3 GND | black |
+
+| Load cell wire | Amp pin |
+|---|---|
+| red | RED |
+| black | BLK |
+| white | WHT |
+| green | GRN |
+| (shield, if any) | YLW, else leave it off |
+
+Why both VDD and VCC: on the SparkFun amp VCC powers the load cell side and VDD sets the logic
+level of DAT / CLK. Both on 3.3 V keeps DAT / CLK at the S3's own level.
+
+GPIO1 and GPIO2 are free on this board: the screen uses GPIO 7 to 16 plus 3V3 and GND, the scale
+UART uses 17 / 18 and the relays 4 / 5 / 6. They are the board's default HX711 pins in code:
+`WSOFT_LOADCELL_DT=1`, `WSOFT_LOADCELL_SCK=2` in `[env:wsoft_s3_35]` (platformio.ini) and
+`S3_35_PINS` default `1, 2` in `lib/wsoft_core/src/wsoft_loadcell_pins.cpp`.
+
+**Check in W-Soft > Settings (pin picker, PR #96):**
+
+1. "Weight comes from" = **Load cell (HX711 board)**. Saving it restarts the board.
+2. "HX711 DT pin (data)" shows **Board default (GPIO1)** or **GPIO1**.
+3. "HX711 SCK pin (clock)" shows **Board default (GPIO2)** or **GPIO2**.
+4. Then calibrate on the Calibrate tab. If it says "No reading from the load cell board",
+   check the four wires above.
+
+Other free pins this board allows for the HX711: 21, 38, 39, 40, 41, 42, 47. If you move a wire,
+pick the same pin in Settings.
+
 ## The screen
 
 - 480 x 320 landscape. The W-Soft layout (320 x 240 units) is scaled 1.5 x 1.333, with the
