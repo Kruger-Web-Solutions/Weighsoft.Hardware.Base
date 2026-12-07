@@ -6,7 +6,7 @@
 APSettingsService::APSettingsService(AsyncWebServer* server, FS* fs, SecurityManager* securityManager) :
     _httpEndpoint(APSettings::read, APSettings::update, this, server, AP_SETTINGS_SERVICE_PATH, securityManager),
     _fsPersistence(APSettings::read, APSettings::update, this, fs, AP_SETTINGS_FILE),
-    _dnsServer(nullptr),
+    _dnsRunning(false),
     _lastManaged(0),
     _reconfigureAp(false) {
   addUpdateHandler([&](const String& originId) { reconfigureAP(); }, false);
@@ -62,29 +62,28 @@ void APSettingsService::startAP() {
 #endif
   WiFi.softAPConfig(_state.localIP, _state.gatewayIP, _state.subnetMask);
   WiFi.softAP(_state.ssid.c_str(), _state.password.c_str(), _state.channel, _state.ssidHidden, _state.maxClients);
-  if (!_dnsServer) {
+  if (!_dnsRunning) {
     IPAddress apIp = WiFi.softAPIP();
     Serial.print(F("Starting captive portal on "));
     Serial.println(apIp);
-    _dnsServer = new DNSServer;
-    _dnsServer->start(DNS_PORT, "*", apIp);
+    _dns.begin(apIp, _state.subnetMask);
+    _dnsRunning = true;
   }
 }
 
 void APSettingsService::stopAP() {
-  if (_dnsServer) {
+  if (_dnsRunning) {
     Serial.println(F("Stopping captive portal"));
-    _dnsServer->stop();
-    delete _dnsServer;
-    _dnsServer = nullptr;
+    _dns.stop();
+    _dnsRunning = false;
   }
   Serial.println(F("Stopping software access point"));
   WiFi.softAPdisconnect(true);
 }
 
 void APSettingsService::handleDNS() {
-  if (_dnsServer) {
-    _dnsServer->processNextRequest();
+  if (_dnsRunning) {
+    _dns.loop();
   }
 }
 

@@ -6,7 +6,7 @@
 #include <FSPersistence.h>
 #include <JsonUtils.h>
 
-#include <DNSServer.h>
+#include <CaptiveDns.h>
 #include <IPAddress.h>
 
 #ifndef FACTORY_AP_PROVISION_MODE
@@ -130,7 +130,8 @@ class APSettingsService : public StatefulService<APSettings> {
   FSPersistence<APSettings> _fsPersistence;
 
   // for the captive portal
-  DNSServer* _dnsServer;
+  CaptiveDns _dns;
+  bool _dnsRunning;
 
   // for the mangement delay loop
   volatile unsigned long _lastManaged;
