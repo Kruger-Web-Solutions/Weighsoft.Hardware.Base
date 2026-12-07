@@ -8,7 +8,7 @@
 
 #define WSOFT_UI_PRESET_SET(field, text) strncpy(field, text, sizeof(field) - 1)
 
-static const int WSOFT_UI_PRESET_COUNT = 71;
+static const int WSOFT_UI_PRESET_COUNT = 74;
 
 // Fills *m with test screen n. False when there is no such screen.
 inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
@@ -355,6 +355,7 @@ inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
       m->tile_count = 4;
       WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
       WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      WSOFT_UI_PRESET_SET(m->ap_password, "weighsoft");
       return true;
     case 7:  // CONNECT tapped
       m->dark = true;
@@ -405,6 +406,7 @@ inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
       m->tile_count = 4;
       WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
       WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      WSOFT_UI_PRESET_SET(m->ap_password, "weighsoft");
       return true;
     case 8:  // Scale unplugged
       m->dark = true;
@@ -923,6 +925,7 @@ inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
       m->tile_count = 4;
       WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
       WSOFT_UI_PRESET_SET(m->ap_name, "esp-W-Soft/yellow2-workshop-bench");
+      WSOFT_UI_PRESET_SET(m->ap_password, "weighsoft");
       return true;
     case 18:  // Long menu message
       m->dark = true;
@@ -1751,6 +1754,7 @@ inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
       m->tile_count = 4;
       WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
       WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      WSOFT_UI_PRESET_SET(m->ap_password, "weighsoft");
       return true;
     case 34:  // Full Colour, nothing on the scale
       m->dark = true;
@@ -2224,6 +2228,7 @@ inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
       m->tile_count = 4;
       WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
       WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      WSOFT_UI_PRESET_SET(m->ap_password, "weighsoft");
       return true;
     case 43:  // Dial, no product picked
       m->dark = true;
@@ -2676,6 +2681,7 @@ inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
       m->tile_count = 4;
       WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
       WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      WSOFT_UI_PRESET_SET(m->ap_password, "weighsoft");
       return true;
     case 52:  // Counting down to the save
       m->dark = true;
@@ -3809,6 +3815,158 @@ inline bool wsoft_ui_preset(int n, WsoftUiModel *m) {
       m->tile_count = 5;
       WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
       WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      return true;
+    case 71:  // Wi-Fi page, W-Soft hotspot
+      m->dark = true;
+      m->page = 4;
+      WSOFT_UI_PRESET_SET(m->ip, "NO WI-FI");
+      WSOFT_UI_PRESET_SET(m->hub, "HUB");
+      m->hub_tone = 3;
+      WSOFT_UI_PRESET_SET(m->link, "RS232");
+      m->link_tone = 1;
+      m->slot = 3;
+      WSOFT_UI_PRESET_SET(m->steady, "STABLE");
+      m->steady_tone = 1;
+      WSOFT_UI_PRESET_SET(m->audit, "AUDIT 0");
+      WSOFT_UI_PRESET_SET(m->label, "NET");
+      m->live = true;
+      WSOFT_UI_PRESET_SET(m->weight, "50.120");
+      WSOFT_UI_PRESET_SET(m->unit, "kg");
+      m->zone = 2;
+      m->product_on = true;
+      WSOFT_UI_PRESET_SET(m->word, "OK");
+      m->word_tone = 1;
+      WSOFT_UI_PRESET_SET(m->product, "MAIZE");
+      WSOFT_UI_PRESET_SET(m->target, "TARGET 50 KG");
+      WSOFT_UI_PRESET_SET(m->low, "49");
+      WSOFT_UI_PRESET_SET(m->high, "51");
+      m->pointer = 527;
+      WSOFT_UI_PRESET_SET(m->gross, "50.120 kg");
+      WSOFT_UI_PRESET_SET(m->save_line, "AUTO SAVE ON");
+      m->save_look = 1;
+      WSOFT_UI_PRESET_SET(m->hint, "HOLD STILL");
+      WSOFT_UI_PRESET_SET(m->title, "WI-FI");
+      m->tiles[0].id = WSOFT_UI_TILE_AUTO;
+      m->tiles[0].look = 1;
+      WSOFT_UI_PRESET_SET(m->tiles[0].caption, "AUTO SAVE");
+      WSOFT_UI_PRESET_SET(m->tiles[0].value, "ON");
+      m->tiles[1].id = WSOFT_UI_TILE_PRODUCT;
+      m->tiles[1].look = 1;
+      WSOFT_UI_PRESET_SET(m->tiles[1].caption, "PRODUCT");
+      WSOFT_UI_PRESET_SET(m->tiles[1].value, "MAIZE");
+      m->tiles[2].id = WSOFT_UI_TILE_THEME;
+      m->tiles[2].look = 0;
+      WSOFT_UI_PRESET_SET(m->tiles[2].caption, "SCREEN");
+      WSOFT_UI_PRESET_SET(m->tiles[2].value, "DARK");
+      m->tiles[3].id = WSOFT_UI_TILE_WIFI;
+      m->tiles[3].look = 0;
+      WSOFT_UI_PRESET_SET(m->tiles[3].caption, "WI-FI");
+      WSOFT_UI_PRESET_SET(m->tiles[3].value, "OFF");
+      m->tile_count = 4;
+      WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
+      WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-Reader");
+      WSOFT_UI_PRESET_SET(m->ap_password, "weighsoft");
+      return true;
+    case 72:  // Wi-Fi page, open hotspot
+      m->dark = true;
+      m->page = 4;
+      WSOFT_UI_PRESET_SET(m->ip, "NO WI-FI");
+      WSOFT_UI_PRESET_SET(m->hub, "HUB");
+      m->hub_tone = 3;
+      WSOFT_UI_PRESET_SET(m->link, "RS232");
+      m->link_tone = 1;
+      m->slot = 3;
+      WSOFT_UI_PRESET_SET(m->steady, "STABLE");
+      m->steady_tone = 1;
+      WSOFT_UI_PRESET_SET(m->audit, "AUDIT 0");
+      WSOFT_UI_PRESET_SET(m->label, "NET");
+      m->live = true;
+      WSOFT_UI_PRESET_SET(m->weight, "50.120");
+      WSOFT_UI_PRESET_SET(m->unit, "kg");
+      m->zone = 2;
+      m->product_on = true;
+      WSOFT_UI_PRESET_SET(m->word, "OK");
+      m->word_tone = 1;
+      WSOFT_UI_PRESET_SET(m->product, "MAIZE");
+      WSOFT_UI_PRESET_SET(m->target, "TARGET 50 KG");
+      WSOFT_UI_PRESET_SET(m->low, "49");
+      WSOFT_UI_PRESET_SET(m->high, "51");
+      m->pointer = 527;
+      WSOFT_UI_PRESET_SET(m->gross, "50.120 kg");
+      WSOFT_UI_PRESET_SET(m->save_line, "AUTO SAVE ON");
+      m->save_look = 1;
+      WSOFT_UI_PRESET_SET(m->hint, "HOLD STILL");
+      WSOFT_UI_PRESET_SET(m->title, "WI-FI");
+      m->tiles[0].id = WSOFT_UI_TILE_AUTO;
+      m->tiles[0].look = 1;
+      WSOFT_UI_PRESET_SET(m->tiles[0].caption, "AUTO SAVE");
+      WSOFT_UI_PRESET_SET(m->tiles[0].value, "ON");
+      m->tiles[1].id = WSOFT_UI_TILE_PRODUCT;
+      m->tiles[1].look = 1;
+      WSOFT_UI_PRESET_SET(m->tiles[1].caption, "PRODUCT");
+      WSOFT_UI_PRESET_SET(m->tiles[1].value, "MAIZE");
+      m->tiles[2].id = WSOFT_UI_TILE_THEME;
+      m->tiles[2].look = 0;
+      WSOFT_UI_PRESET_SET(m->tiles[2].caption, "SCREEN");
+      WSOFT_UI_PRESET_SET(m->tiles[2].value, "DARK");
+      m->tiles[3].id = WSOFT_UI_TILE_WIFI;
+      m->tiles[3].look = 0;
+      WSOFT_UI_PRESET_SET(m->tiles[3].caption, "WI-FI");
+      WSOFT_UI_PRESET_SET(m->tiles[3].value, "OFF");
+      m->tile_count = 4;
+      WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
+      WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      return true;
+    case 73:  // Wi-Fi page, long password
+      m->dark = true;
+      m->page = 4;
+      WSOFT_UI_PRESET_SET(m->ip, "NO WI-FI");
+      WSOFT_UI_PRESET_SET(m->hub, "HUB");
+      m->hub_tone = 3;
+      WSOFT_UI_PRESET_SET(m->link, "RS232");
+      m->link_tone = 1;
+      m->slot = 3;
+      WSOFT_UI_PRESET_SET(m->steady, "STABLE");
+      m->steady_tone = 1;
+      WSOFT_UI_PRESET_SET(m->audit, "AUDIT 0");
+      WSOFT_UI_PRESET_SET(m->label, "NET");
+      m->live = true;
+      WSOFT_UI_PRESET_SET(m->weight, "50.120");
+      WSOFT_UI_PRESET_SET(m->unit, "kg");
+      m->zone = 2;
+      m->product_on = true;
+      WSOFT_UI_PRESET_SET(m->word, "OK");
+      m->word_tone = 1;
+      WSOFT_UI_PRESET_SET(m->product, "MAIZE");
+      WSOFT_UI_PRESET_SET(m->target, "TARGET 50 KG");
+      WSOFT_UI_PRESET_SET(m->low, "49");
+      WSOFT_UI_PRESET_SET(m->high, "51");
+      m->pointer = 527;
+      WSOFT_UI_PRESET_SET(m->gross, "50.120 kg");
+      WSOFT_UI_PRESET_SET(m->save_line, "AUTO SAVE ON");
+      m->save_look = 1;
+      WSOFT_UI_PRESET_SET(m->hint, "HOLD STILL");
+      WSOFT_UI_PRESET_SET(m->title, "WI-FI");
+      m->tiles[0].id = WSOFT_UI_TILE_AUTO;
+      m->tiles[0].look = 1;
+      WSOFT_UI_PRESET_SET(m->tiles[0].caption, "AUTO SAVE");
+      WSOFT_UI_PRESET_SET(m->tiles[0].value, "ON");
+      m->tiles[1].id = WSOFT_UI_TILE_PRODUCT;
+      m->tiles[1].look = 1;
+      WSOFT_UI_PRESET_SET(m->tiles[1].caption, "PRODUCT");
+      WSOFT_UI_PRESET_SET(m->tiles[1].value, "MAIZE");
+      m->tiles[2].id = WSOFT_UI_TILE_THEME;
+      m->tiles[2].look = 0;
+      WSOFT_UI_PRESET_SET(m->tiles[2].caption, "SCREEN");
+      WSOFT_UI_PRESET_SET(m->tiles[2].value, "DARK");
+      m->tiles[3].id = WSOFT_UI_TILE_WIFI;
+      m->tiles[3].look = 0;
+      WSOFT_UI_PRESET_SET(m->tiles[3].caption, "WI-FI");
+      WSOFT_UI_PRESET_SET(m->tiles[3].value, "OFF");
+      m->tile_count = 4;
+      WSOFT_UI_PRESET_SET(m->address, "192.168.4.1");
+      WSOFT_UI_PRESET_SET(m->ap_name, "Weighsoft-Esp-NEW");
+      WSOFT_UI_PRESET_SET(m->ap_password, "workshop-bench-7-Dec");
       return true;
   }
   return false;

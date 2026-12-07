@@ -149,6 +149,7 @@ struct WsoftUiModel {
   uint8_t pin_count;  // digits typed on the PIN pad
   char address[20];   // the address to open: on the no-PIN note and the Wi-Fi page; "" when there is none
   char ap_name[34];   // the board's own hotspot; "" when it is off
+  char ap_password[65]; // the hotspot's password, only while the Wi-Fi page's join steps show; "" otherwise
   // packer strip & floor manager (all 0 when packer_on == false)
   bool packer_on;
   char pack_unit[10];

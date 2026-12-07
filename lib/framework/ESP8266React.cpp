@@ -1,4 +1,5 @@
 #include <ESP8266React.h>
+#include <CaptivePortal.h>
 
 ESP8266React::ESP8266React(AsyncWebServer* server) :
     _featureService(server),
@@ -33,6 +34,8 @@ ESP8266React::ESP8266React(AsyncWebServer* server) :
     _restartService(server, &_securitySettingsService),
     _factoryResetService(server, &ESPFS, &_securitySettingsService),
     _systemStatus(server, &_securitySettingsService) {
+  // A phone joining the hotspot pops up this page by itself (CaptivePortal.h).
+  CaptivePortal::begin(server);
 #ifdef PROGMEM_WWW
   // Serve static resources from PROGMEM
   WWWData::registerRoutes(
@@ -47,7 +50,9 @@ ESP8266React::ESP8266React(AsyncWebServer* server) :
         // OPTIONS get a straight up 200 response
         if (uri.equals("/index.html")) {
           server->onNotFound([requestHandler](AsyncWebServerRequest* request) {
-            if (request->method() == HTTP_GET) {
+            if (request->method() == HTTP_GET && CaptivePortal::isForeignHost(request)) {
+              CaptivePortal::redirect(request);
+            } else if (request->method() == HTTP_GET) {
               requestHandler(request);
             } else if (request->method() == HTTP_OPTIONS) {
               request->send(200);
@@ -67,7 +72,9 @@ ESP8266React::ESP8266React(AsyncWebServer* server) :
   // Serving all other get requests with "/www/index.htm"
   // OPTIONS get a straight up 200 response
   server->onNotFound([](AsyncWebServerRequest* request) {
-    if (request->method() == HTTP_GET) {
+    if (request->method() == HTTP_GET && CaptivePortal::isForeignHost(request)) {
+      CaptivePortal::redirect(request);
+    } else if (request->method() == HTTP_GET) {
       request->send(ESPFS, "/www/index.html");
     } else if (request->method() == HTTP_OPTIONS) {
       request->send(200);

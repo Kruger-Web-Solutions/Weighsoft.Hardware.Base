@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **W-Soft: a phone that joins the board's hotspot opens the board's page by itself, and the
+  screen's Wi-Fi page shows the password and a QR code** (Rhyno and Tikas, 7 Dec 2026). Every
+  board on this firmware (all W-Soft boards included): the hotspot answers the "is there internet?"
+  checks of Android, iPhone, Windows and Firefox with a redirect to `http://<hotspot address>/`, and
+  sends any other name asked for through the hotspot there too (`lib/framework/CaptivePortal.h`),
+  so the phone shows its "sign in to network" page with the board's login. The screen's Wi-Fi page
+  (tap CONNECT on the "WI-FI IS OFF" band) now lists 1 the hotspot name, 2 its password, 3 the
+  address, with a QR code a phone camera joins the hotspot with (`lib/wsoft_core/src/wsoft_qr.*`,
+  Project Nayuki's MIT QR library in C++ and in `tools/wsoft-ui/ref.js`). The password is read from
+  the Wi-Fi driver and shown only while the board has no Wi-Fi and its hotspot is on. The W-Soft
+  Hub page's pairing help now names the Hub's Technician > Scales & connecting page.
 - **W-Soft: the Hub sets a scale's pack sizes and the scale counts each pack by itself** (Jurien,
   1 Dec 2026, Hub ADR 0012). Made for boards with no screen; works on every W-Soft board. On the
   Hub's page for the scale an admin picks up to 8 pack sizes (Hub products with their own limits,

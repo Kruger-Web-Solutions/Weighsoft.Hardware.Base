@@ -217,6 +217,9 @@ for f in approval.cpp hub.cpp; do
 5. Wi-Fi: join the AP `Weighsoft-Esp-NEW` (password in `factory_settings.ini`), open
    `http://192.168.4.1`, log in, set Wi-Fi under **Wi-Fi Connection**. **Required:** change the
    admin password and the AP password. The factory ones are in this public repo.
+   Since 7 Dec 2026 a phone that joins the hotspot opens the board's page by itself (captive
+   portal), and the screen's Wi-Fi page (tap CONNECT) shows the hotspot name, its password and
+   the address, with a QR code to join. The password shows there only while the board has no Wi-Fi.
 6. Open **W-Soft → Live**. Check the screen journey on the panel and on the page:
 
    | Bench action | Panel | Live page |
